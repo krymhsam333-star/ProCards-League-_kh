@@ -1,0 +1,2224 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ProCards League v5 — Manager Mode</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap');
+    body {
+      font-family: 'Cairo', system-ui, sans-serif;
+      background-color: #020617;
+      background-image:
+        radial-gradient(circle at 15% 10%, rgba(245, 158, 11, 0.08), transparent 35%),
+        radial-gradient(circle at 85% 90%, rgba(14, 165, 233, 0.08), transparent 35%);
+      color: #f8fafc;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+    .scrollbar-thin::-webkit-scrollbar-thumb:hover { background: #f59e0b; }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in { animation: fadeIn 0.25s ease-out forwards; }
+    .player-img {
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+    .player-card:hover .player-img {
+      transform: scale(1.06);
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased selection:bg-amber-500 selection:text-slate-950">
+  <div id="app" class="min-h-screen flex flex-col"></div>
+
+  <!-- Firebase Module -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, getDoc, updateDoc, onSnapshot, collection, addDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'procards-league-v5';
+    const DEFAULT_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyBfHZVUaLWXJt6_DpcNX2M5Adznkx20ifo",
+      authDomain: "league-kh-4634f.firebaseapp.com",
+      projectId: "league-kh-4634f",
+      storageBucket: "league-kh-4634f.firebasestorage.app",
+      messagingSenderId: "833671763995",
+      appId: "1:833671763995:web:d2373eb8851e94ff3800be",
+      measurementId: "G-KX5JBR0NV8"
+    };
+    const firebaseConfig = typeof __firebase_config !== 'undefined'
+      ? (typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config)
+      : DEFAULT_FIREBASE_CONFIG;
+
+    let db = null;
+    let auth = null;
+    let fbUser = null;
+
+    try {
+      const fbApp = initializeApp(firebaseConfig);
+      db = getFirestore(fbApp);
+      auth = getAuth(fbApp);
+    } catch (e) {
+      console.warn('Firebase init fallback:', e);
+    }
+
+    async function ensureFbAuth() {
+      if (!auth) return null;
+      if (fbUser) return fbUser;
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          const cred = await signInWithCustomToken(auth, __initial_auth_token);
+          fbUser = cred.user;
+        } else {
+          const cred = await signInAnonymously(auth);
+          fbUser = cred.user;
+        }
+      } catch (e) {
+        console.warn('Auth error:', e);
+      }
+      return fbUser;
+    }
+
+    window.__PCL_FB = {
+      appId,
+      getDb: () => db,
+      getUser: () => fbUser,
+      ensureAuth: ensureFbAuth,
+      doc, setDoc, getDoc, updateDoc, onSnapshot, collection, addDoc,
+    };
+    window.dispatchEvent(new CustomEvent('pcl-firebase-ready'));
+  </script>
+
+  <!-- Main Application Script -->
+  <script>
+    const PLAYER_QUOTA = 700;
+    const COACH_QUOTA = 100;
+    const STORAGE_KEY = 'procards_league_site_v5_manager_mode_full';
+    const PHOTO_CACHE_KEY = 'procards_v5_real_photos_cache_v2';
+    const EDITION_META = {
+      BASE: { label: 'أساسية', badge: 'bg-slate-800 text-slate-200 border-slate-600' },
+      TOTW: { label: 'فريق الأسبوع', badge: 'bg-emerald-950 text-emerald-200 border-emerald-500/60' },
+      SPECIAL: { label: 'خاصة', badge: 'bg-amber-950 text-amber-200 border-amber-400/60' },
+      HERO: { label: 'بطل (HERO)', badge: 'bg-orange-950 text-orange-200 border-orange-400/60' },
+      ICON: { label: 'أيقونة', badge: 'bg-fuchsia-950 text-fuchsia-200 border-fuchsia-400/60' },
+      TOTS: { label: 'فريق الموسم', badge: 'bg-cyan-950 text-cyan-200 border-cyan-400/60' },
+    };
+
+    const PLAYER_WIKI_MAP = {
+      'روبينهو': 'Robinho',
+      'أدريانو': 'Adriano_(footballer,_born_1982)',
+      'رونالدينيو': 'Ronaldinho',
+      'هاري كين': 'Harry_Kane',
+      'رونالدو الظاهرة': 'Ronaldo_(Brazilian_footballer)',
+      'رافينيا': 'Raphinha',
+      'فيتينا': 'Vitinha_(footballer,_born_February_2000)',
+      'فرانتس بيكنباور': 'Franz_Beckenbauer',
+      'فابيو كانافارو': 'Fabio_Cannavaro',
+      'ألكسندر باتو': 'Alexandre_Pato',
+      'هاري كيويل': 'Harry_Kewell',
+      'باتريك فييرا': 'Patrick_Vieira',
+      'لامين يامال': 'Lamine_Yamal',
+      'واين روني': 'Wayne_Rooney',
+      'مايكل أوين': 'Michael_Owen',
+      'ليونيل ميسي': 'Lionel_Messi',
+      'كريستيانو رونالدو': 'Cristiano_Ronaldo',
+      'زين الدين زيدان': 'Zinedine_Zidane',
+      'تييري هنري': 'Thierry_Henry',
+      'باولو مالديني': 'Paolo_Maldini',
+      'أندريس إنييستا': 'Andrés_Iniesta',
+      'تشافي هيرنانديز': 'Xavi',
+      'يوهان كرويف': 'Johan_Cruyff',
+      'كيليان مبابي': 'Kylian_Mbappé',
+      'إيرلينغ هالاند': 'Erling_Haaland',
+      'جود بيلينغهام': 'Jude_Bellingham',
+      'فينيسيوس جونيور': 'Vinícius_Júnior',
+      'رودري': 'Rodri_(footballer,_born_1996)',
+      'محمد صلاح': 'Mohamed_Salah',
+      'جانلويجي بوفون': 'Gianluigi_Buffon',
+      'إيكر كاسياس': 'Iker_Casillas',
+      'مانويل نوير': 'Manuel_Neuer',
+      'سيرخيو راموس': 'Sergio_Ramos',
+      'فيرجيل فان دايك': 'Virgil_van_Dijk',
+      'مارسيلو': 'Marcelo_(footballer,_born_1988)',
+      'كافو': 'Cafu',
+      'رافائيل فاران': 'Raphaël_Varane',
+      'روبن دياز': 'Rúben_Dias',
+      'ويليام صليبا': 'William_Saliba',
+      'لوكا مودريتش': 'Luka_Modrić',
+      'توني كروس': 'Toni_Kroos',
+      'كيفين دي بروين': 'Kevin_De_Bruyne',
+      'نغولو كانتي': 'N\'Golo_Kanté',
+      'أندريا بيرلو': 'Andrea_Pirlo',
+      'ستيفن جيرارد': 'Steven_Gerrard',
+      'فرانك لامبارد': 'Frank_Lampard',
+      'كاكا': 'Kaká',
+      'إنزو فرنانديز': 'Enzo_Fernández',
+      'ديكلان رايس': 'Declan_Rice',
+      'بيدري': 'Pedri',
+      'جافي': 'Gavi_(footballer)',
+      'بوكايو ساكا': 'Bukayo_Saka',
+      'فيل فودين': 'Phil_Foden',
+      'كول بالمر': 'Cole_Palmer',
+      'جمال موسيالا': 'Jamal_Musiala',
+      'فلوريان فيرتز': 'Florian_Wirtz',
+      'أليخاندرو بالدي': 'Alejandro_Balde',
+      'داني أولمو': 'Dani_Olmo',
+      'أشرف حكيمي': 'Achraf_Hakimi',
+      'ثيو هيرنانديز': 'Theo_Hernandez',
+      'ترينت ألكسندر-أرنولد': 'Trent_Alexander-Arnold',
+      'ألفونسو ديفيز': 'Alphonso_Davies',
+      'أنطونيو روديغر': 'Antonio_Rüdiger',
+      'إيدير ميليتاو': 'Éder_Militão',
+      'ماركينيوس': 'Marquinhos',
+      'أليساندرو باستوني': 'Alessandro_Bastoni',
+      'رونالد أراوخو': 'Ronald_Araújo',
+      'تيبو كورتوا': 'Thibaut_Courtois',
+      'أليسون بيكر': 'Alisson_Becker',
+      'إيدرسون': 'Ederson_(footballer,_born_1993)',
+      'إيميليانو مارتينيز': 'Emiliano_Martínez',
+      'مارك-أندريه تير شتيغن': 'Marc-André_ter_Stegen',
+      'مايك مينيان': 'Mike_Maignan',
+      'روبرت ليفاندوفسكي': 'Robert_Lewandowski',
+      'لوتارو مارتينيز': 'Lautaro_Martínez',
+      'فيكتور أوسيمين': 'Victor_Osimhen',
+      'سون هيونغ-مين': 'Son_Heung-min',
+      'رياض محرز': 'Riyad_Mahrez',
+      'ساديو ماني': 'Sadio_Mané',
+      'عمر مرموش': 'Omar_Marmoush',
+      'حكيم زياش': 'Hakim_Ziyech',
+      'فيديريكو فالفيردي': 'Federico_Valverde',
+      'إدواردو كامافينغا': 'Eduardo_Camavinga',
+      'أوريليان تشواميني': 'Aurélien_Tchouaméni',
+      'برونو فيرنانديز': 'Bruno_Fernandes',
+      'برناردو سيلفا': 'Bernardo_Silva',
+      'نيكولو باريلا': 'Nicolò_Barella',
+      'فرينكي دي يونغ': 'Frenkie_de_Jong',
+      'جوشوا كيميش': 'Joshua_Kimmich',
+      'مارتن أوديغارد': 'Martin_Ødegaard',
+      'غابرييل ماغالهايس': 'Gabriel_Magalhães',
+      'كارليس بويول': 'Carles_Puyol',
+      'روبرتو كارلوس': 'Roberto_Carlos',
+      'أليساندرو نيستا': 'Alessandro_Nesta',
+      'ديدييه دروغبا': 'Didier_Drogba',
+      'زلاتان إبراهيموفيتش': 'Zlatan_Ibrahimović',
+      'نيمار': 'Neymar',
+      'كريم بنزيما': 'Karim_Benzema',
+      'لويس سواريز': 'Luis_Suárez',
+      'سيرجيو أغويرو': 'Sergio_Agüero',
+      'غاريث بيل': 'Gareth_Bale',
+      'ديفيد بيكهام': 'David_Beckham',
+      'بيليه': 'Pelé',
+      'دييغو مارادونا': 'Diego_Maradona',
+      'ميشيل بلاتيني': 'Michel_Platini',
+      'ماركو فان باستن': 'Marco_van_Basten',
+      'رود خوليت': 'Ruud_Gullit',
+      'دينيس بيركامب': 'Dennis_Bergkamp',
+      'روبيرتو باجيو': 'Roberto_Baggio',
+      'أليساندرو ديل بييرو': 'Alessandro_Del_Piero',
+      'فرانشيسكو توتي': 'Francesco_Totti',
+      'صامويل إيتو': 'Samuel_Eto\'o',
+      'يايا توريه': 'Yaya_Touré',
+      'مايكل إيسيان': 'Michael_Essien',
+      'ريو فرديناند': 'Rio_Ferdinand',
+      'جون تيري': 'John_Terry',
+      'أشلي كول': 'Ashley_Cole',
+      'بول سكولز': 'Paul_Scholes',
+      'رايان غيغز': 'Ryan_Giggs',
+      'فيليب لام': 'Philipp_Lahm',
+      'محمد أبو تريكة': 'Mohamed_Aboutrika',
+      'سالم الدوسري': 'Salem_Al-Dawsari',
+      'ياسين بونو': 'Yassine_Bounou',
+      'إمام عاشور': 'Emam_Ashour',
+      'مصطفى محمد': 'Mostafa_Mohamed_(footballer)',
+      'وسام أبو علي': 'Wessam_Abou_Ali',
+      'إبراهيم دياز': 'Brahim_Díaz',
+      'بغداد بونجاح': 'Baghdad_Bounedjah',
+      'محمود الخطيب': 'Mahmoud_El_Khatib',
+      'عصام الحضري': 'Essam_El_Hadary',
+    };
+
+    const COACH_WIKI_MAP = {
+      'بيب غوارديولا': 'Pep_Guardiola',
+      'كارلو أنشيلوتي': 'Carlo_Ancelotti',
+      'يورغن كلوب': 'Jürgen_Klopp',
+      'جوزيه مورينيو': 'José_Mourinho',
+      'حسن شحاتة': 'Hassan_Shehata',
+      'وليد الركراكي': 'Walid_Regragui',
+      'أليكس فيرغسون': 'Alex_Ferguson',
+      'يوهان كرويف (مدرب)': 'Johan_Cruyff',
+      'أريغو ساكي': 'Arrigo_Sacchi',
+      'فابيو كابيلو': 'Fabio_Capello',
+      'فيسنتي ديل بوسكي': 'Vicente_del_Bosque',
+      'زين الدين زيدان (مدرب)': 'Zinedine_Zidane',
+      'ميكيل أرتيتا': 'Mikel_Arteta',
+      'آرني سلوت': 'Arne_Slot',
+      'تشابي ألونسو (مدرب)': 'Xabi_Alonso',
+      'هانسي فليك': 'Hansi_Flick',
+      'لويس إنريكي': 'Luis_Enrique',
+      'دييغو سيميوني': 'Diego_Simeone',
+      'سيموني إنزاغي': 'Simone_Inzaghi',
+      'أنطونيو كونتي': 'Antonio_Conte',
+      'ليونيل سكالوني': 'Lionel_Scaloni',
+      'ديدييه ديشان': 'Didier_Deschamps',
+      'جورجي جيسوس': 'Jorge_Jesus',
+      'مانويل جوزيه': 'Manuel_José',
+      'مارسيلو غاياردو': 'Marcelo_Gallardo',
+      'توماس توخيل': 'Thomas_Tuchel',
+      'يوليان ناغلسمان': 'Julian_Nagelsmann',
+      'أوناي إيمري': 'Unai_Emery',
+      'ماوريسيو بوتشيتينو': 'Mauricio_Pochettino',
+      'روبرتو دي زيربي': 'Roberto_De_Zerbi',
+      'روبن أموريم': 'Rúben_Amorim',
+      'إريك تين هاغ': 'Erik_ten_Hag',
+      'ماكس أليغري': 'Massimiliano_Allegri',
+      'لوتشيانو سباليتي': 'Luciano_Spalletti',
+      'ستيفانو بيولي': 'Stefano_Pioli',
+      'جان بييرو غاسبيريني': 'Gian_Piero_Gasperini',
+      'ماوريتسيو ساري': 'Maurizio_Sarri',
+      'غاريث ساوثغيت': 'Gareth_Southgate',
+      'روبرتو مانشيني': 'Roberto_Mancini',
+      'لويس دي لا فوينتي': 'Luis_de_la_Fuente',
+      'روبرتو مارتينيز': 'Roberto_Martínez',
+      'رونالد كومان': 'Ronald_Koeman',
+      'فينتشنزو مونتيلا': 'Vincenzo_Montella',
+      'مارسيلو بيلسا': 'Marcelo_Bielsa',
+      'تيغو موتا': 'Thiago_Motta',
+      'إيدي هاو': 'Eddie_Howe',
+      'توماس فرانك': 'Thomas_Frank',
+      'أوليفر غلاسنر': 'Oliver_Glasner',
+      'إنجي بوستيكوغلو': 'Ange_Postecoglou',
+      'كلاوديو رانييري': 'Claudio_Ranieri',
+      'رافاييل بينيتيز': 'Rafael_Benítez',
+      'مانويل بيليغريني': 'Manuel_Pellegrini',
+      'لويس فان خال': 'Louis_van_Gaal',
+      'أرسين فينغر': 'Arsène_Wenger',
+      'مارتشيلو ليبي': 'Marcello_Lippi',
+      'يوب هاينكس': 'Jupp_Heynckes',
+      'أوتمار هيتسفيلد': 'Ottmar_Hitzfeld',
+      'فرانك ريكارد': 'Frank_Rijkaard',
+      'غوس هيدينك': 'Guus_Hiddink',
+      'سفين-غوران إريكسون': 'Sven-Göran_Eriksson',
+      'لويز فيليبي سكولاري': 'Luiz_Felipe_Scolari',
+      'تيتي': 'Tite_(football_manager)',
+      'كارلوس بيلاردو': 'Carlos_Bilardo',
+      'سيزار لويس مينوتي': 'César_Luis_Menotti',
+      'رينوس ميشيلز': 'Rinus_Michels',
+      'هيلينيو هيريرا': 'Helenio_Herrera',
+      'بيلا غوتمان': 'Béla_Guttmann',
+      'بوب بيزلي': 'Bob_Paisley',
+      'بيل شانكلي': 'Bill_Shankly',
+      'بريان كلاف': 'Brian_Clough',
+      'جوفاني تراباتوني': 'Giovanni_Trapattoni',
+      'لويس أراغونيس': 'Luis_Aragonés',
+      'دييغو ألونسو': 'Diego_Alonso',
+      'إرنستو فالفيردي': 'Ernesto_Valverde',
+      'جولين لوبيتيغي': 'Julen_Lopetegui',
+      'ميشيل (مدرب)': 'Míchel_(footballer,_born_1963)',
+      'نونو إسبيريتو سانتو': 'Nuno_Espírito_Santo',
+      'سيرجيو كونسيساو': 'Sérgio_Conceição',
+      'باولو فونسيكا': 'Paulo_Fonseca',
+      'برونو لاجي': 'Bruno_Lage',
+      'إدواردو كوديت': 'Eduardo_Coudet',
+      'دوري فال جونيور': 'Dorival_Júnior',
+      'ريناتو غاوتشو': 'Renato_Gaúcho',
+      'أبيل فيريرا': 'Abel_Ferreira',
+      'مارسيل كولر': 'Marcel_Koller',
+      'بيتسو موسيماني': 'Pitso_Mosimane',
+      'جوزيه غوميز': 'José_Gomes_(football_manager)',
+      'كريستيان غروس': 'Christian_Gross',
+      'باتريس كارتيرون': 'Patrice_Carteron',
+      'جمال بلماضي': 'Djamel_Belmadi',
+      'هيرفي رينارد': 'Hervé_Renard',
+      'رابح سعدان': 'Rabah_Saâdane',
+      'محمود الجوهري': 'Mahmoud_El-Gohary',
+      'حسام حسن': 'Hossam_Hassan',
+      'علي ماهر': 'Ali_Maher_(footballer)',
+      'سعد الشهري': 'Saad_Al-Shehri',
+      'خليلوزيتش': 'Vahid_Halilhodžić',
+      'هيكتور كوبر': 'Héctor_Cúper',
+      'كارلوس كيروش': 'Carlos_Queiroz',
+      'بيرت فان مارفيك': 'Bert_van_Marwijk',
+    };
+
+    let photoCache = {};
+    const pendingPhotoFetches = new Set();
+    const photoQueue = [];
+    let activePhotoFetches = 0;
+    const MAX_CONCURRENT_PHOTOS = 6;
+
+    try {
+      photoCache = JSON.parse(localStorage.getItem(PHOTO_CACHE_KEY) || '{}');
+    } catch { photoCache = {}; }
+
+    function savePhotoCache() {
+      try {
+        localStorage.setItem(PHOTO_CACHE_KEY, JSON.stringify(photoCache));
+      } catch {}
+    }
+
+    function updatePhotoLoadingIndicator() {
+      const el = document.getElementById('photoLoadingIndicator');
+      if (!el) return;
+      const busy = activePhotoFetches > 0 || photoQueue.length > 0;
+      el.classList.toggle('hidden', !busy);
+    }
+
+    function getBasePlayerName(name) {
+      return String(name || '').replace(/\s+#\d+$/, '').trim();
+    }
+
+    function enqueuePhotoFetch(baseName, kind = 'PLAYER') {
+      if (!baseName || photoCache[baseName] || pendingPhotoFetches.has(baseName)) return;
+      const wikiTitle = kind === 'COACH' ? COACH_WIKI_MAP[baseName] : PLAYER_WIKI_MAP[baseName];
+      if (!wikiTitle) return;
+      pendingPhotoFetches.add(baseName);
+      photoQueue.push({ baseName, wikiTitle, kind });
+      processPhotoQueue();
+    }
+
+    async function processPhotoQueue() {
+      updatePhotoLoadingIndicator();
+      while (activePhotoFetches < MAX_CONCURRENT_PHOTOS && photoQueue.length > 0) {
+        const job = photoQueue.shift();
+        activePhotoFetches += 1;
+        fetchWikiPhoto(job).finally(() => {
+          activePhotoFetches -= 1;
+          updatePhotoLoadingIndicator();
+          processPhotoQueue();
+        });
+      }
+      updatePhotoLoadingIndicator();
+    }
+
+    async function fetchWikiPhoto({ baseName, wikiTitle, kind }) {
+      const applyPhoto = (thumbUrl) => {
+        if (!thumbUrl) return false;
+        photoCache[baseName] = thumbUrl;
+        savePhotoCache();
+        const attr = kind === 'COACH' ? 'data-coach-name' : 'data-player-base';
+        document.querySelectorAll(`img[${attr}="${baseName.replace(/"/g, '\\"')}"]`).forEach(img => {
+          img.src = thumbUrl;
+          img.classList.remove('opacity-70', 'opacity-80');
+          img.classList.add('opacity-100');
+        });
+        return true;
+      };
+
+      try {
+        const res = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiTitle)}`);
+        if (res.ok) {
+          const data = await res.json();
+          const thumbUrl = data?.thumbnail?.source || data?.originalimage?.source;
+          if (applyPhoto(thumbUrl)) return;
+        }
+
+        const searchTerm = kind === 'COACH'
+          ? `${wikiTitle.replace(/_/g, ' ')} football manager`
+          : `${wikiTitle.replace(/_/g, ' ')} footballer`;
+        const searchRes = await fetch(
+          `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=3&prop=pageimages&pithumbsize=300&format=json&origin=*`
+        );
+        if (searchRes.ok) {
+          const searchData = await searchRes.json();
+          const pages = Object.values(searchData?.query?.pages || {});
+          const pageWithImg = pages.find(p => p?.thumbnail?.source);
+          if (applyPhoto(pageWithImg?.thumbnail?.source)) return;
+        }
+      } catch (e) {
+      } finally {
+        pendingPhotoFetches.delete(baseName);
+      }
+    }
+
+    function triggerVisiblePhotoFetches(players) {
+      const bases = new Set(players.map(p => getBasePlayerName(p.name)));
+      bases.forEach(base => {
+        if (!photoCache[base]) enqueuePhotoFetch(base, 'PLAYER');
+      });
+    }
+
+    function triggerVisibleCoachPhotoFetches(coaches) {
+      coaches.forEach(c => {
+        if (!photoCache[c.name]) enqueuePhotoFetch(c.name, 'COACH');
+      });
+    }
+
+    const COACHES = [
+      { id: 'coach_guardiola_ai', name: 'بيب غوارديولا', nat: 'ES', club: 'Man City', ovr: 94, formation: '4-3-3', price: 320000, style: 'استحواذ', chemBonus: 9, atkBonus: 4, midBonus: 7, defBonus: 3, philosophy: 'بناء اللعب من الخلف' },
+      { id: 'coach_ancelotti_ai', name: 'كارلو أنشيلوتي', nat: 'IT', club: 'Real Madrid', ovr: 93, formation: '4-3-1-2', price: 300000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 6, midBonus: 5, defBonus: 4, philosophy: 'مرونة تحولات سريعة' },
+      { id: 'coach_klopp_ai', name: 'يورغن كلوب', nat: 'DE', club: 'Liverpool', ovr: 92, formation: '4-3-3', price: 290000, style: 'ضغط عالٍ', chemBonus: 9, atkBonus: 7, midBonus: 5, defBonus: 3, philosophy: 'الضغط العكسي المكثف' },
+      { id: 'coach_mourinho_ai', name: 'جوزيه مورينيو', nat: 'PT', club: 'Fenerbahçe', ovr: 91, formation: '4-2-3-1', price: 275000, style: 'مرتدات سريعة', chemBonus: 8, atkBonus: 4, midBonus: 4, defBonus: 7, philosophy: 'انضباط دفاعي وهجمات خاطفة' },
+      { id: 'coach_hassan_shehata', name: 'حسن شحاتة', nat: 'EG', club: 'Legends', ovr: 93, formation: '3-5-2', price: 310000, style: 'توازن هجومي', chemBonus: 10, atkBonus: 5, midBonus: 6, defBonus: 5, philosophy: 'روح المجموعة واللعب المباشر' },
+      { id: 'coach_regragui', name: 'وليد الركراكي', nat: 'MA', club: 'Morocco NT', ovr: 88, formation: '4-3-3', price: 210000, style: 'ضغط عالٍ', chemBonus: 9, atkBonus: 4, midBonus: 5, defBonus: 6, philosophy: 'تكتل منظم وتحول سريع' },
+      { id: 'coach_ferguson', name: 'أليكس فيرغسون', nat: 'SCT', club: 'Legends', ovr: 96, formation: '4-4-2', price: 420000, style: 'توازن هجومي', chemBonus: 10, atkBonus: 7, midBonus: 6, defBonus: 6, philosophy: 'شخصية الحسم والسرعة على الأطراف' },
+      { id: 'coach_cruyff_m', name: 'يوهان كرويف (مدرب)', nat: 'NL', club: 'Legends', ovr: 95, formation: '3-4-3', price: 390000, style: 'استحواذ', chemBonus: 10, atkBonus: 6, midBonus: 8, defBonus: 2, philosophy: 'الكرة الشاملة' },
+      { id: 'coach_sacchi', name: 'أريغو ساكي', nat: 'IT', club: 'Legends', ovr: 94, formation: '4-4-2', price: 350000, style: 'ضغط عالٍ', chemBonus: 9, atkBonus: 5, midBonus: 6, defBonus: 7, philosophy: 'الضغط المتناسق والخطوط المتقاربة' },
+      { id: 'coach_capello', name: 'فابيو كابيلو', nat: 'IT', club: 'Legends', ovr: 90, formation: '4-4-2', price: 245000, style: 'مرتدات سريعة', chemBonus: 8, atkBonus: 4, midBonus: 4, defBonus: 8, philosophy: 'انضباط تكتيكي صارم' },
+      { id: 'coach_del_bosque', name: 'فيسنتي ديل بوسكي', nat: 'ES', club: 'Legends', ovr: 92, formation: '4-2-3-1', price: 280000, style: 'استحواذ', chemBonus: 9, atkBonus: 5, midBonus: 7, defBonus: 5, philosophy: 'السيطرة الهادئة على الإيقاع' },
+      { id: 'coach_zidane_m', name: 'زين الدين زيدان (مدرب)', nat: 'FR', club: 'Legends', ovr: 92, formation: '4-3-1-2', price: 295000, style: 'توازن هجومي', chemBonus: 9, atkBonus: 6, midBonus: 6, defBonus: 4, philosophy: 'إدارة النجوم والكرات الثابتة' },
+      { id: 'coach_arteta', name: 'ميكيل أرتيتا', nat: 'ES', club: 'Arsenal', ovr: 89, formation: '4-3-3', price: 235000, style: 'استحواذ', chemBonus: 8, atkBonus: 5, midBonus: 6, defBonus: 5, philosophy: 'المصائد التكتيكية والضغط المنظم' },
+      { id: 'coach_slot', name: 'آرني سلوت', nat: 'NL', club: 'Liverpool', ovr: 88, formation: '4-2-3-1', price: 220000, style: 'استحواذ', chemBonus: 8, atkBonus: 5, midBonus: 6, defBonus: 4, philosophy: 'تدرج الكرة وبناء الهجمة' },
+      { id: 'coach_xabi_alonso', name: 'تشابي ألونسو (مدرب)', nat: 'ES', club: 'Leverkusen', ovr: 90, formation: '3-4-2-1', price: 260000, style: 'مرتدات سريعة', chemBonus: 9, atkBonus: 6, midBonus: 6, defBonus: 4, philosophy: 'تحولات عمودية سريعة' },
+      { id: 'coach_flick', name: 'هانسي فليك', nat: 'DE', club: 'Barcelona', ovr: 90, formation: '4-2-3-1', price: 255000, style: 'ضغط عالٍ', chemBonus: 8, atkBonus: 7, midBonus: 5, defBonus: 3, philosophy: 'خط دفاع متقدم وضغط شرس' },
+      { id: 'coach_luis_enrique', name: 'لويس إنريكي', nat: 'ES', club: 'PSG', ovr: 89, formation: '4-3-3', price: 240000, style: 'استحواذ', chemBonus: 8, atkBonus: 6, midBonus: 6, defBonus: 4, philosophy: 'تبديل المراكز المستمر' },
+      { id: 'coach_simeone', name: 'دييغو سيميوني', nat: 'AR', club: 'Atletico', ovr: 90, formation: '5-3-2', price: 250000, style: 'مرتدات سريعة', chemBonus: 9, atkBonus: 4, midBonus: 4, defBonus: 8, philosophy: 'كتلة منخفضة وهجمات مرتدة' },
+      { id: 'coach_inzaghi', name: 'سيموني إنزاغي', nat: 'IT', club: 'Inter', ovr: 89, formation: '3-5-2', price: 235000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 5, midBonus: 6, defBonus: 6, philosophy: 'أجنحة هجومية وعمق ثلاثي' },
+      { id: 'coach_conte', name: 'أنطونيو كونتي', nat: 'IT', club: 'Napoli', ovr: 88, formation: '3-4-3', price: 225000, style: 'مرتدات سريعة', chemBonus: 8, atkBonus: 5, midBonus: 5, defBonus: 6, philosophy: 'كثافة بدنية وتحولات مباشرة' },
+      { id: 'coach_scaloni', name: 'ليونيل سكالوني', nat: 'AR', club: 'Argentina NT', ovr: 90, formation: '4-3-3', price: 265000, style: 'توازن هجومي', chemBonus: 9, atkBonus: 6, midBonus: 6, defBonus: 5, philosophy: 'تكيف تكتيكي حسب الخصم' },
+      { id: 'coach_deschamps', name: 'ديدييه ديشان', nat: 'FR', club: 'France NT', ovr: 89, formation: '4-3-3', price: 240000, style: 'مرتدات سريعة', chemBonus: 8, atkBonus: 5, midBonus: 5, defBonus: 6, philosophy: 'صلابة دفاعية وسرعة التحول' },
+      { id: 'coach_jorge_jesus', name: 'جورجي جيسوس', nat: 'PT', club: 'Al Hilal', ovr: 87, formation: '4-2-3-1', price: 205000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 6, midBonus: 5, defBonus: 4, philosophy: 'غزارة تهديفية وضغط منظم' },
+      { id: 'coach_manuel_jose', name: 'مانويل جوزيه', nat: 'PT', club: 'Legends', ovr: 91, formation: '3-4-2-1', price: 280000, style: 'توازن هجومي', chemBonus: 9, atkBonus: 6, midBonus: 6, defBonus: 5, philosophy: 'ضغط هجومي وروح تنافسية' },
+      { id: 'coach_gallardo', name: 'مارسيلو غاياردو', nat: 'AR', club: 'River Plate', ovr: 88, formation: '4-3-3', price: 225000, style: 'ضغط عالٍ', chemBonus: 8, atkBonus: 7, midBonus: 6, defBonus: 4, philosophy: 'ضغط عالٍ وإيقاع هجومي شرس' },
+      { id: 'coach_tuchel', name: 'توماس توخيل', nat: 'DE', club: 'England NT', ovr: 90, formation: '3-4-2-1', price: 260000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 5, midBonus: 6, defBonus: 6, philosophy: 'مرونة تكتيكية وإغلاق المساحات' },
+      { id: 'coach_nagelsmann', name: 'يوليان ناغلسمان', nat: 'DE', club: 'Germany NT', ovr: 88, formation: '4-2-3-1', price: 230000, style: 'ضغط عالٍ', chemBonus: 8, atkBonus: 6, midBonus: 6, defBonus: 4, philosophy: 'هجوم عمودي سريع وضغط متقدم' },
+      { id: 'coach_emery', name: 'أوناي إيمري', nat: 'ES', club: 'Aston Villa', ovr: 89, formation: '4-4-2', price: 240000, style: 'مرتدات سريعة', chemBonus: 9, atkBonus: 5, midBonus: 5, defBonus: 6, philosophy: 'تفاصيل تكتيكية دقيقة ومصيدة تسلل' },
+      { id: 'coach_pochettino', name: 'ماوريسيو بوتشيتينو', nat: 'AR', club: 'USA NT', ovr: 87, formation: '4-2-3-1', price: 210000, style: 'ضغط عالٍ', chemBonus: 8, atkBonus: 5, midBonus: 5, defBonus: 5, philosophy: 'لياقة بدنية عالية وضغط مستمر' },
+      { id: 'coach_de_zerbi', name: 'روبرتو دي زيربي', nat: 'IT', club: 'Marseille', ovr: 87, formation: '4-2-3-1', price: 215000, style: 'استحواذ', chemBonus: 8, atkBonus: 6, midBonus: 6, defBonus: 3, philosophy: 'استدراج المنافس والبناء الجريء من الخلف' },
+      { id: 'coach_amorim', name: 'روبن أموريم', nat: 'PT', club: 'Man United', ovr: 88, formation: '3-4-2-1', price: 235000, style: 'مرتدات سريعة', chemBonus: 8, atkBonus: 6, midBonus: 5, defBonus: 5, philosophy: 'انضباط ثلاثي الدفاع والأجنحة الهجومية' },
+      { id: 'coach_ten_hag', name: 'إريك تين هاغ', nat: 'NL', club: 'Free Agent', ovr: 86, formation: '4-2-3-1', price: 195000, style: 'ضغط عالٍ', chemBonus: 7, atkBonus: 5, midBonus: 5, defBonus: 4, philosophy: 'تحولات هجومية واستحواذ نشط' },
+      { id: 'coach_allegri', name: 'ماكس أليغري', nat: 'IT', club: 'Free Agent', ovr: 89, formation: '3-5-2', price: 245000, style: 'مرتدات سريعة', chemBonus: 8, atkBonus: 4, midBonus: 5, defBonus: 7, philosophy: 'واقعية تكتيكية وحسم بأقل مجهود' },
+      { id: 'coach_spalletti', name: 'لوتشيانو سباليتي', nat: 'IT', club: 'Italy NT', ovr: 88, formation: '4-3-3', price: 225000, style: 'استحواذ', chemBonus: 8, atkBonus: 6, midBonus: 6, defBonus: 4, philosophy: 'حركة مستمرة للوسط وتبادل المراكز' },
+      { id: 'coach_pioli', name: 'ستيفانو بيولي', nat: 'IT', club: 'Al Nassr', ovr: 86, formation: '4-2-3-1', price: 190000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 5, midBonus: 5, defBonus: 4, philosophy: 'تحولات سريعة على الرواق الأيسر' },
+      { id: 'coach_gasperini', name: 'جان بييرو غاسبيريني', nat: 'IT', club: 'Atalanta', ovr: 89, formation: '3-4-2-1', price: 245000, style: 'ضغط عالٍ', chemBonus: 9, atkBonus: 7, midBonus: 5, defBonus: 5, philosophy: 'رقابة فردية شاملة وهجوم كاسح' },
+      { id: 'coach_sarri', name: 'ماوريتسيو ساري', nat: 'IT', club: 'Free Agent', ovr: 87, formation: '4-3-3', price: 205000, style: 'استحواذ', chemBonus: 8, atkBonus: 5, midBonus: 7, defBonus: 4, philosophy: 'تمريرات قصيرة وسريعة (ساريبول)' },
+      { id: 'coach_southgate', name: 'غاريث ساوثغيت', nat: 'ENG', club: 'Free Agent', ovr: 85, formation: '4-2-3-1', price: 180000, style: 'مرتدات سريعة', chemBonus: 8, atkBonus: 4, midBonus: 4, defBonus: 6, philosophy: 'تأمين دفاعي والاعتماد على الكرات الثابتة' },
+      { id: 'coach_mancini', name: 'روبرتو مانشيني', nat: 'IT', club: 'Free Agent', ovr: 88, formation: '4-3-3', price: 220000, style: 'استحواذ', chemBonus: 8, atkBonus: 5, midBonus: 6, defBonus: 5, philosophy: 'أسلوب هجومي سلس وتنظيم دفاعي' },
+      { id: 'coach_de_la_fuente', name: 'لويس دي لا فوينتي', nat: 'ES', club: 'Spain NT', ovr: 90, formation: '4-3-3', price: 265000, style: 'استحواذ', chemBonus: 9, atkBonus: 6, midBonus: 7, defBonus: 5, philosophy: 'دمج الاستحواذ مع أجنحة سريعة' },
+      { id: 'coach_r_martinez', name: 'روبرتو مارتينيز', nat: 'ES', club: 'Portugal NT', ovr: 86, formation: '4-3-3', price: 190000, style: 'توازن هجومي', chemBonus: 7, atkBonus: 5, midBonus: 5, defBonus: 4, philosophy: 'مرونة هجومية وبناء متدرج' },
+      { id: 'coach_koeman', name: 'رونالد كومان', nat: 'NL', club: 'Netherlands NT', ovr: 87, formation: '4-3-3', price: 205000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 5, midBonus: 5, defBonus: 5, philosophy: 'صلابة دفاعية وتسديدات بعيدة' },
+      { id: 'coach_montella', name: 'فينتشنزو مونتيلا', nat: 'IT', club: 'Turkey NT', ovr: 85, formation: '4-2-3-1', price: 175000, style: 'توازن هجومي', chemBonus: 7, atkBonus: 5, midBonus: 5, defBonus: 4, philosophy: 'سرعة في الأطراف وحيوية هجومية' },
+      { id: 'coach_bielsa', name: 'مارسيلو بيلسا', nat: 'AR', club: 'Uruguay NT', ovr: 88, formation: '4-3-3', price: 230000, style: 'ضغط عالٍ', chemBonus: 9, atkBonus: 7, midBonus: 6, defBonus: 3, philosophy: 'هجوم بلا توقف ورقابة صارمة' },
+      { id: 'coach_motta', name: 'تيغو موتا', nat: 'IT', club: 'Juventus', ovr: 86, formation: '4-2-3-1', price: 195000, style: 'استحواذ', chemBonus: 8, atkBonus: 4, midBonus: 6, defBonus: 6, philosophy: 'تنظيم محكم وتدرج هادئ بالكرة' },
+      { id: 'coach_howe', name: 'إيدي هاو', nat: 'ENG', club: 'Newcastle', ovr: 86, formation: '4-3-3', price: 190000, style: 'ضغط عالٍ', chemBonus: 8, atkBonus: 5, midBonus: 5, defBonus: 5, philosophy: 'شدة بدنية وضغط في منتصف الملعب' },
+      { id: 'coach_frank', name: 'توماس فرانك', nat: 'DK', club: 'Brentford', ovr: 84, formation: '4-3-3', price: 165000, style: 'مرتدات سريعة', chemBonus: 8, atkBonus: 5, midBonus: 4, defBonus: 5, philosophy: 'تخطيط ممتاز للكرات الثابتة والمرتدات' },
+      { id: 'coach_glasner', name: 'أوليفر غلاسنر', nat: 'AT', club: 'Crystal Palace', ovr: 85, formation: '3-4-2-1', price: 175000, style: 'مرتدات سريعة', chemBonus: 7, atkBonus: 5, midBonus: 4, defBonus: 5, philosophy: 'تحولات خاطفة وهجوم عمودي' },
+      { id: 'coach_postecoglou', name: 'إنجي بوستيكوغلو', nat: 'AU', club: 'Tottenham', ovr: 86, formation: '4-3-3', price: 190000, style: 'ضغط عالٍ', chemBonus: 8, atkBonus: 7, midBonus: 5, defBonus: 3, philosophy: 'كرة هجومية شجاعة ودفاع متقدم' },
+      { id: 'coach_ranieri', name: 'كلاوديو رانييري', nat: 'IT', club: 'Legends', ovr: 88, formation: '4-4-2', price: 220000, style: 'مرتدات سريعة', chemBonus: 9, atkBonus: 5, midBonus: 5, defBonus: 6, philosophy: 'معجزة التنظيم والانضباط الجماعي' },
+      { id: 'coach_benitez', name: 'رافاييل بينيتيز', nat: 'ES', club: 'Legends', ovr: 88, formation: '4-2-3-1', price: 225000, style: 'مرتدات سريعة', chemBonus: 8, atkBonus: 4, midBonus: 5, defBonus: 7, philosophy: 'تكتيكات البطولات الإقصائية المحكمة' },
+      { id: 'coach_pellegrini', name: 'مانويل بيليغريني', nat: 'CL', club: 'Real Betis', ovr: 86, formation: '4-2-3-1', price: 185000, style: 'استحواذ', chemBonus: 8, atkBonus: 5, midBonus: 6, defBonus: 4, philosophy: 'كرة جميلة وتوازن بين الخطوط' },
+      { id: 'coach_van_gaal', name: 'لويس فان خال', nat: 'NL', club: 'Legends', ovr: 91, formation: '3-5-2', price: 290000, style: 'استحواذ', chemBonus: 9, atkBonus: 5, midBonus: 7, defBonus: 6, philosophy: 'سيطرة صارمة ونظام جماعي متكامل' },
+      { id: 'coach_wenger', name: 'أرسين فينغر', nat: 'FR', club: 'Legends', ovr: 92, formation: '4-2-3-1', price: 305000, style: 'استحواذ', chemBonus: 9, atkBonus: 7, midBonus: 7, defBonus: 4, philosophy: 'كرة قدم هجومية فنية بلا هزيمة' },
+      { id: 'coach_lippi', name: 'مارتشيلو ليبي', nat: 'IT', club: 'Legends', ovr: 93, formation: '4-4-2', price: 325000, style: 'توازن هجومي', chemBonus: 10, atkBonus: 6, midBonus: 6, defBonus: 7, philosophy: 'شخصية البطل وتعدد الخطط' },
+      { id: 'coach_heynckes', name: 'يوب هاينكس', nat: 'DE', club: 'Legends', ovr: 93, formation: '4-2-3-1', price: 320000, style: 'ضغط عالٍ', chemBonus: 9, atkBonus: 7, midBonus: 7, defBonus: 6, philosophy: 'الثلاثية التاريخية واللعب المتكامل' },
+      { id: 'coach_hitzfeld', name: 'أوتمار هيتسفيلد', nat: 'DE', club: 'Legends', ovr: 91, formation: '4-4-2', price: 285000, style: 'توازن هجومي', chemBonus: 9, atkBonus: 5, midBonus: 6, defBonus: 7, philosophy: 'مداورة ذكية وانضباط ألماني' },
+      { id: 'coach_rijkaard', name: 'فرانك ريكارد', nat: 'NL', club: 'Legends', ovr: 89, formation: '4-3-3', price: 240000, style: 'استحواذ', chemBonus: 8, atkBonus: 6, midBonus: 6, defBonus: 4, philosophy: 'إطلاق العنان لمهارات النجوم' },
+      { id: 'coach_hiddink', name: 'غوس هيدينك', nat: 'NL', club: 'Legends', ovr: 89, formation: '4-3-3', price: 240000, style: 'توازن هجومي', chemBonus: 9, atkBonus: 5, midBonus: 6, defBonus: 5, philosophy: 'صناعة المعجزات مع المنتخبات' },
+      { id: 'coach_eriksson', name: 'سفين-غوران إريكسون', nat: 'SE', club: 'Legends', ovr: 87, formation: '4-4-2', price: 205000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 5, midBonus: 5, defBonus: 5, philosophy: 'هدوء تكتيكي واستغلال الوسط' },
+      { id: 'coach_scolari', name: 'لويز فيليبي سكولاري', nat: 'BR', club: 'Legends', ovr: 90, formation: '3-5-2', price: 260000, style: 'توازن هجومي', chemBonus: 9, atkBonus: 6, midBonus: 5, defBonus: 6, philosophy: 'قوة ذهنية وحسم المونديال' },
+      { id: 'coach_tite', name: 'تيتي', nat: 'BR', club: 'Free Agent', ovr: 86, formation: '4-2-3-1', price: 185000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 5, midBonus: 5, defBonus: 5, philosophy: 'صلابة دفاعية مع لمسة برازيلية' },
+      { id: 'coach_bilardo', name: 'كارلوس بيلاردو', nat: 'AR', club: 'Legends', ovr: 91, formation: '3-5-2', price: 280000, style: 'مرتدات سريعة', chemBonus: 9, atkBonus: 5, midBonus: 6, defBonus: 7, philosophy: 'تفاصيل دقيقة وخدمة النجم الأول' },
+      { id: 'coach_menotti', name: 'سيزار لويس مينوتي', nat: 'AR', club: 'Legends', ovr: 90, formation: '4-3-3', price: 265000, style: 'استحواذ', chemBonus: 9, atkBonus: 7, midBonus: 6, defBonus: 4, philosophy: 'جمالية كرة القدم واللعب الحر' },
+      { id: 'coach_michels', name: 'رينوس ميشيلز', nat: 'NL', club: 'Legends', ovr: 95, formation: '4-3-3', price: 400000, style: 'ضغط عالٍ', chemBonus: 10, atkBonus: 7, midBonus: 8, defBonus: 5, philosophy: 'مؤسس الكرة الشاملة الحديثة' },
+      { id: 'coach_herrera', name: 'هيلينيو هيريرا', nat: 'AR', club: 'Legends', ovr: 93, formation: '5-3-2', price: 330000, style: 'مرتدات سريعة', chemBonus: 9, atkBonus: 4, midBonus: 5, defBonus: 9, philosophy: 'أستاذ الكاتيناتشو والمرتدات' },
+      { id: 'coach_guttmann', name: 'بيلا غوتمان', nat: 'HU', club: 'Legends', ovr: 91, formation: '4-2-3-1', price: 285000, style: 'ضغط عالٍ', chemBonus: 8, atkBonus: 8, midBonus: 6, defBonus: 3, philosophy: 'هجوم كاسح وفلسفة تسجيل الأهداف' },
+      { id: 'coach_paisley', name: 'بوب بيزلي', nat: 'ENG', club: 'Legends', ovr: 95, formation: '4-4-2', price: 395000, style: 'استحواذ', chemBonus: 10, atkBonus: 7, midBonus: 7, defBonus: 6, philosophy: 'مجد أوروبا والتمرير البسيط الذكي' },
+      { id: 'coach_shankly', name: 'بيل شانكلي', nat: 'SCT', club: 'Legends', ovr: 92, formation: '4-4-2', price: 310000, style: 'ضغط عالٍ', chemBonus: 10, atkBonus: 6, midBonus: 6, defBonus: 6, philosophy: 'الشغف المطلق وروح الفريق' },
+      { id: 'coach_clough', name: 'بريان كلاف', nat: 'ENG', club: 'Legends', ovr: 92, formation: '4-4-2', price: 300000, style: 'توازن هجومي', chemBonus: 9, atkBonus: 6, midBonus: 6, defBonus: 6, philosophy: 'بساطة اللعب وثقة اللاعبين' },
+      { id: 'coach_trapattoni', name: 'جوفاني تراباتوني', nat: 'IT', club: 'Legends', ovr: 92, formation: '4-4-2', price: 305000, style: 'مرتدات سريعة', chemBonus: 9, atkBonus: 4, midBonus: 6, defBonus: 8, philosophy: 'سيد الألقاب والدفاع الإيطالي' },
+      { id: 'coach_aragones', name: 'لويس أراغونيس', nat: 'ES', club: 'Legends', ovr: 91, formation: '4-2-3-1', price: 280000, style: 'استحواذ', chemBonus: 9, atkBonus: 5, midBonus: 8, defBonus: 5, philosophy: 'مطلق شرارة التيكي تاكا الإسبانية' },
+      { id: 'coach_d_alonso', name: 'دييغو ألونسو', nat: 'UY', club: 'Free Agent', ovr: 83, formation: '4-4-2', price: 150000, style: 'ضغط عالٍ', chemBonus: 7, atkBonus: 4, midBonus: 4, defBonus: 4, philosophy: 'قتالية واندفاع بدني عالٍ' },
+      { id: 'coach_valverde', name: 'إرنستو فالفيردي', nat: 'ES', club: 'Athletic Club', ovr: 87, formation: '4-2-3-1', price: 200000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 5, midBonus: 5, defBonus: 5, philosophy: 'تنظيم هادئ وضغط متزن' },
+      { id: 'coach_lopetegui', name: 'جولين لوبيتيغي', nat: 'ES', club: 'Free Agent', ovr: 85, formation: '4-3-3', price: 175000, style: 'استحواذ', chemBonus: 8, atkBonus: 4, midBonus: 5, defBonus: 5, philosophy: 'استحواذ حذر وتأمين الأطراف' },
+      { id: 'coach_michel', name: 'ميشيل (مدرب)', nat: 'ES', club: 'Girona', ovr: 86, formation: '4-3-3', price: 185000, style: 'استحواذ', chemBonus: 8, atkBonus: 6, midBonus: 5, defBonus: 4, philosophy: 'كرة هجومية جريئة وتبادل أدوار' },
+      { id: 'coach_nuno', name: 'نونو إسبيريتو سانتو', nat: 'PT', club: 'Nottingham Forest', ovr: 86, formation: '4-2-3-1', price: 190000, style: 'مرتدات سريعة', chemBonus: 8, atkBonus: 5, midBonus: 4, defBonus: 6, philosophy: 'صلابة دفاعية وهجمات خاطفة' },
+      { id: 'coach_conceicao', name: 'سيرجيو كونسيساو', nat: 'PT', club: 'AC Milan', ovr: 86, formation: '4-4-2', price: 190000, style: 'ضغط عالٍ', chemBonus: 8, atkBonus: 5, midBonus: 5, defBonus: 5, philosophy: 'شراسة تنافسية وضغط مباشر' },
+      { id: 'coach_fonseca', name: 'باولو فونسيكا', nat: 'PT', club: 'Free Agent', ovr: 84, formation: '4-2-3-1', price: 160000, style: 'استحواذ', chemBonus: 7, atkBonus: 5, midBonus: 5, defBonus: 4, philosophy: 'كرة قدم سلسة وبناء هجومي' },
+      { id: 'coach_lage', name: 'برونو لاجي', nat: 'PT', club: 'Benfica', ovr: 84, formation: '4-3-3', price: 165000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 5, midBonus: 5, defBonus: 4, philosophy: 'تطوير المواهب والهجوم المنظم' },
+      { id: 'coach_coudet', name: 'إدواردو كوديت', nat: 'AR', club: 'Alavés', ovr: 83, formation: '4-2-3-1', price: 150000, style: 'ضغط عالٍ', chemBonus: 7, atkBonus: 5, midBonus: 4, defBonus: 4, philosophy: 'إيقاع مرتفع وضغط جماعي' },
+      { id: 'coach_dorival', name: 'دوري فال جونيور', nat: 'BR', club: 'Brazil NT', ovr: 85, formation: '4-2-3-1', price: 175000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 5, midBonus: 5, defBonus: 4, philosophy: 'تنظيم وسط الملعب وإطلاق الأجنحة' },
+      { id: 'coach_renato', name: 'ريناتو غاوتشو', nat: 'BR', club: 'Free Agent', ovr: 84, formation: '4-2-3-1', price: 165000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 5, midBonus: 4, defBonus: 4, philosophy: 'كرة مفتوحة وروح هجومية' },
+      { id: 'coach_abel', name: 'أبيل فيريرا', nat: 'PT', club: 'Palmeiras', ovr: 87, formation: '4-2-3-1', price: 210000, style: 'مرتدات سريعة', chemBonus: 9, atkBonus: 6, midBonus: 5, defBonus: 6, philosophy: 'قراءة ممتازة للمباريات الكبرى' },
+      { id: 'coach_koller', name: 'مارسيل كولر', nat: 'CH', club: 'Al Ahly', ovr: 86, formation: '4-3-3', price: 195000, style: 'ضغط عالٍ', chemBonus: 9, atkBonus: 5, midBonus: 6, defBonus: 5, philosophy: 'انضباط تكتيكي وحسم البطولات القارية' },
+      { id: 'coach_mosimane', name: 'بيتسو موسيماني', nat: 'ZA', club: 'Free Agent', ovr: 85, formation: '4-2-3-1', price: 175000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 5, midBonus: 5, defBonus: 5, philosophy: 'خبرة أفريقية واسعة وتحولات ذكية' },
+      { id: 'coach_j_gomes', name: 'جوزيه غوميز', nat: 'PT', club: 'Al Fateh', ovr: 83, formation: '4-2-3-1', price: 155000, style: 'استحواذ', chemBonus: 8, atkBonus: 5, midBonus: 5, defBonus: 3, philosophy: 'لعب هجومي متدرج وكرات بينية' },
+      { id: 'coach_gross', name: 'كريستيان غروس', nat: 'CH', club: 'Zamalek', ovr: 84, formation: '4-2-3-1', price: 165000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 4, midBonus: 5, defBonus: 5, philosophy: 'خبرة وتنظيم دفاعي متوازن' },
+      { id: 'coach_carteron', name: 'باتريس كارتيرون', nat: 'FR', club: 'Free Agent', ovr: 82, formation: '4-2-3-1', price: 145000, style: 'مرتدات سريعة', chemBonus: 7, atkBonus: 4, midBonus: 4, defBonus: 5, philosophy: 'إغلاق المساحات والانطلاق المرتد' },
+      { id: 'coach_belmadi', name: 'جمال بلماضي', nat: 'DZ', club: 'Free Agent', ovr: 86, formation: '4-3-3', price: 190000, style: 'ضغط عالٍ', chemBonus: 9, atkBonus: 6, midBonus: 5, defBonus: 5, philosophy: 'روح قتالية عالية وضغط منظم' },
+      { id: 'coach_renard', name: 'هيرفي رينارد', nat: 'FR', club: 'Saudi Arabia NT', ovr: 87, formation: '4-2-3-1', price: 210000, style: 'ضغط عالٍ', chemBonus: 9, atkBonus: 5, midBonus: 5, defBonus: 6, philosophy: 'شخصية قوية ومفاجأة الكبار' },
+      { id: 'coach_saadane', name: 'رابح سعدان', nat: 'DZ', club: 'Legends', ovr: 85, formation: '3-5-2', price: 175000, style: 'مرتدات سريعة', chemBonus: 9, atkBonus: 4, midBonus: 5, defBonus: 6, philosophy: 'تنظيم دفاعي صارم وروح جماعية' },
+      { id: 'coach_el_gohary', name: 'محمود الجوهري', nat: 'EG', club: 'Legends', ovr: 90, formation: '3-5-2', price: 265000, style: 'مرتدات سريعة', chemBonus: 10, atkBonus: 5, midBonus: 5, defBonus: 7, philosophy: 'جنرال الكرة المصرية والتكتيك الصارم' },
+      { id: 'coach_hossam_hassan', name: 'حسام حسن', nat: 'EG', club: 'Egypt NT', ovr: 84, formation: '4-2-3-1', price: 165000, style: 'ضغط عالٍ', chemBonus: 9, atkBonus: 5, midBonus: 4, defBonus: 4, philosophy: 'حماس قتالي واندفاع هجومي' },
+      { id: 'coach_ali_maher', name: 'علي ماهر', nat: 'EG', club: 'Al Masry', ovr: 81, formation: '4-2-3-1', price: 135000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 4, midBonus: 4, defBonus: 4, philosophy: 'تنظيم جيد وتحولات سريعة' },
+      { id: 'coach_al_shehri', name: 'سعد الشهري', nat: 'SA', club: 'Free Agent', ovr: 81, formation: '4-2-3-1', price: 135000, style: 'استحواذ', chemBonus: 8, atkBonus: 4, midBonus: 5, defBonus: 3, philosophy: 'تطوير الشباب واللعب الجماعي' },
+      { id: 'coach_halilhodzic', name: 'خليلوزيتش', nat: 'BA', club: 'Free Agent', ovr: 85, formation: '4-3-3', price: 170000, style: 'ضغط عالٍ', chemBonus: 7, atkBonus: 5, midBonus: 5, defBonus: 5, philosophy: 'انضباط بدني وصرامة تكتيكية' },
+      { id: 'coach_cuper', name: 'هيكتور كوبر', nat: 'AR', club: 'Legends', ovr: 87, formation: '4-2-3-1', price: 200000, style: 'مرتدات سريعة', chemBonus: 8, atkBonus: 4, midBonus: 4, defBonus: 8, philosophy: 'دفاع حديدي وهجمات مرتدة خاطفة' },
+      { id: 'coach_queiroz', name: 'كارلوس كيروش', nat: 'PT', club: 'Free Agent', ovr: 87, formation: '4-3-3', price: 205000, style: 'مرتدات سريعة', chemBonus: 8, atkBonus: 4, midBonus: 5, defBonus: 7, philosophy: 'تنظيم دفاعي عالٍ وتقارب خطوط' },
+      { id: 'coach_van_marwijk', name: 'بيرت فان مارفيك', nat: 'NL', club: 'Legends', ovr: 87, formation: '4-2-3-1', price: 200000, style: 'توازن هجومي', chemBonus: 8, atkBonus: 5, midBonus: 5, defBonus: 6, philosophy: 'توازن واقعي وخبرة دولية' },
+    ];
+
+    const RAW_PLAYER_LINES = [
+      'روبينهو', 'أدريانو', 'رونالدينيو', 'هاري كين', 'رونالدو الظاهرة', 'رافينيا', 'فيتينا', 'فرانتس بيكنباور', 'فابيو كانافارو', 'ألكسندر باتو',
+      'هاري كيويل', 'باتريك فييرا', 'لامين يامال', 'واين روني', 'مايكل أوين', 'ليونيل ميسي', 'كريستيانو رونالدو', 'زين الدين زيدان', 'تييري هنري', 'باولو مالديني',
+      'أندريس إنييستا', 'تشافي هيرنانديز', 'يوهان كرويف', 'كيليان مبابي', 'إيرلينغ هالاند', 'جود بيلينغهام', 'فينيسيوس جونيور', 'رودري', 'محمد صلاح', 'جانلويجي بوفون',
+      'إيكر كاسياس', 'مانويل نوير', 'سيرخيو راموس', 'فيرجيل فان دايك', 'مارسيلو', 'كافو', 'رافائيل فاران', 'روبن دياز', 'ويليام صليبا', 'لوكا مودريتش',
+      'توني كروس', 'كيفين دي بروين', 'نغولو كانتي', 'أندريا بيرلو', 'ستيفن جيرارد', 'فرانك لامبارد', 'كاكا', 'إنزو فرنانديز', 'ديكلان رايس', 'بيدري',
+      'جافي', 'بوكايو ساكا', 'فيل فودين', 'كول بالمر', 'جمال موسيالا', 'فلوريان فيرتز', 'أليخاندرو بالدي', 'داني أولمو', 'أشرف حكيمي', 'ثيو هيرنانديز',
+      'ترينت ألكسندر-أرنولد', 'ألفونسو ديفيز', 'أنطونيو روديغر', 'إيدير ميليتاو', 'ماركينيوس', 'أليساندرو باستوني', 'رونالد أراوخو', 'تيبو كورتوا', 'أليسون بيكر', 'إيدرسون',
+      'إيميليانو مارتينيز', 'مارك-أندريه تير شتيغن', 'مايك مينيان', 'روبرت ليفاندوفسكي', 'لوتارو مارتينيز', 'فيكتور أوسيمين', 'سون هيونغ-مين', 'رياض محرز', 'ساديو ماني', 'عمر مرموش',
+      'حكيم زياش', 'فيديريكو فالفيردي', 'إدواردو كامافينغا', 'أوريليان تشواميني', 'برونو فيرنانديز', 'برناردو سيلفا', 'نيكولو باريلا', 'فرينكي دي يونغ', 'جوشوا كيميش', 'مارتن أوديغارد',
+      'غابرييل ماغالهايس', 'كارليس بويول', 'روبرتو كارلوس', 'أليساندرو نيستا', 'ديدييه دروغبا', 'زلاتان إبراهيموفيتش', 'نيمار', 'كريم بنزيما', 'لويس سواريز', 'سيرجيو أغويرو',
+      'غاريث بيل', 'ديفيد بيكهام', 'بيليه', 'دييغو مارادونا', 'ميشيل بلاتيني', 'ماركو فان باستن', 'رود خوليت', 'دينيس بيركامب', 'روبيرتو باجيو', 'أليساندرو ديل بييرو',
+      'فرانشيسكو توتي', 'صامويل إيتو', 'يايا توريه', 'مايكل إيسيان', 'ريو فرديناند', 'جون تيري', 'أشلي كول', 'بول سكولز', 'رايان غيغز', 'فيليب لام',
+      'محمد أبو تريكة', 'سالم الدوسري', 'ياسين بونو', 'إمام عاشور', 'مصطفى محمد', 'وسام أبو علي', 'إبراهيم دياز', 'بغداد بونجاح', 'محمود الخطيب', 'عصام الحضري',
+    ];
+
+    const PLAYER_SPECIAL_PROFILES = {
+      'روبينهو': {
+        pos: 'FWD', ovr: 89, edition: 'HERO', nat: 'BR', club: 'Legends', num: 7,
+        stats: { pac: 91, sho: 84, pas: 83, dri: 92, def: 42, phy: 68 },
+        traits: ['مراوغ فائق (Flair)', 'مهارات خداع (Trickster)', 'صانع لعب من الطرف'],
+        playstyles: ['Technical+', 'Trickster', 'Quick Step', 'Incisive Pass'],
+      },
+      'أدريانو': {
+        pos: 'FWD', ovr: 90, edition: 'HERO', nat: 'BR', club: 'Legends', num: 10,
+        stats: { pac: 86, sho: 92, pas: 74, dri: 85, def: 40, phy: 93 },
+        traits: ['قذائف يسارية مدمرة', 'قوة بدنية ساحقة', 'حسم الركلات الحرة'],
+        playstyles: ['Power Shot+', 'Bruiser', 'Dead Ball', 'Press Proven'],
+      },
+      'رونالدينيو': {
+        pos: 'MID', ovr: 95, edition: 'ICON', nat: 'BR', club: 'Legends', num: 10,
+        stats: { pac: 91, sho: 89, pas: 93, dri: 97, def: 45, phy: 76 },
+        traits: ['ساحر الكرة', 'تمريرات غير متوقعة', 'إبداع استعراضي'],
+        playstyles: ['Trickster+', 'Flair', 'Technical', 'Incisive Pass'],
+      },
+      'محمد صلاح': {
+        pos: 'FWD', ovr: 91, edition: 'TOTS', nat: 'EG', club: 'Liverpool', num: 11,
+        stats: { pac: 92, sho: 90, pas: 84, dri: 91, def: 46, phy: 76 },
+        traits: ['تسديد مقوس باليسرى', 'انطلاقات سريعة', 'إنهاء تحت الضغط'],
+        playstyles: ['Finesse Shot+', 'Quick Step', 'Technical', 'Whipped Pass'],
+      },
+      'ليونيل ميسي': {
+        pos: 'MID', ovr: 95, edition: 'ICON', nat: 'AR', club: 'Legends', num: 10,
+        stats: { pac: 87, sho: 94, pas: 95, dri: 97, def: 38, phy: 68 },
+        traits: ['رؤية عبقريّة', 'مراوغة في المساحات الضيقة', 'دقة التمرير القاتل'],
+        playstyles: ['Technical+', 'Incisive Pass', 'Finesse Shot', 'Dead Ball'],
+      },
+      'كريستيانو رونالدو': {
+        pos: 'FWD', ovr: 94, edition: 'ICON', nat: 'PT', club: 'Legends', num: 7,
+        stats: { pac: 89, sho: 95, pas: 81, dri: 89, def: 39, phy: 88 },
+        traits: ['ارتقاء هوائي أسطوري', 'قوة تسديد', 'حس تهديفي قاتل'],
+        playstyles: ['Power Shot+', 'Aerial', 'Acrobatic', 'Quick Step'],
+      },
+    };
+
+    const TOURNAMENTS = [
+      { id: 't_club_wc', name: 'كأس العالم للأندية Pro', mode: 'KNOCKOUT', prize: 1200000, wins: 0 },
+      { id: 't_ucl', name: 'دوري أبطال أوروبا', mode: 'LEAGUE', prize: 950000, wins: 0 },
+      { id: 't_super', name: 'كأس السوبر القاري', mode: 'KNOCKOUT', prize: 650000, wins: 0 },
+    ];
+
+    const AWARDS = [
+      { id: 'aw_top_scorer', name: 'هداف الدوري', prize: 120000, claimed: false, unlocked: false, winnerCode: null, winnerName: null, reason: '' },
+      { id: 'aw_golden_boot', name: 'الحذاء الذهبي', prize: 250000, claimed: false, unlocked: false, winnerCode: null, winnerName: null, reason: '' },
+      { id: 'aw_ballon_dor', name: 'البالون دور', prize: 500000, claimed: false, unlocked: false, winnerCode: null, winnerName: null, reason: '' },
+      { id: 'aw_golden_glove', name: 'القفاز الذهبي', prize: 180000, claimed: false, unlocked: false, winnerCode: null, winnerName: null, reason: '' },
+      { id: 'aw_puskas', name: 'جائزة بوشكاش', prize: 200000, claimed: false, unlocked: false, winnerCode: null, winnerName: null, reason: '' },
+      { id: 'aw_fair_play', name: 'جائزة اللعب النظيف', prize: 100000, claimed: false, unlocked: false, winnerCode: null, winnerName: null, reason: '' },
+    ];
+
+    const RIVAL_CLUBS = [
+      { code: 'BOT-RMA', name: 'ريال مدريد التجريبي', username: 'Bot_Carlo', power: 88 },
+      { code: 'BOT-MCI', name: 'مان سيتي التجريبي', username: 'Bot_Pep', power: 89 },
+      { code: 'BOT-FCB', name: 'برشلونة التجريبي', username: 'Bot_Flick', power: 87 },
+      { code: 'BOT-LIV', name: 'ليفربول التجريبي', username: 'Bot_Slot', power: 86 },
+      { code: 'BOT-AHL', name: 'الأهلي التجريبي', username: 'Bot_Koller', power: 84 },
+      { code: 'BOT-HIL', name: 'الهلال التجريبي', username: 'Bot_Jesus', power: 85 },
+    ];
+
+    function escapeHtml(str = '') {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatCoins(n) {
+      const num = Number(n || 0);
+      if (num >= 1000000000) return `${(num / 1000000000).toFixed(2).replace(/\.00$/, '')} مليار`;
+      if (num >= 1000000) return `${(num / 1000000).toFixed(1).replace(/\.0$/, '')} مليون`;
+      return num.toLocaleString('en-US');
+    }
+
+    function makePlayerPhotoDataUri(name, pos, ovr, edition) {
+      const initials = name.trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('');
+      const palette = {
+        ICON: ['#581c87', '#f59e0b'],
+        HERO: ['#7c2d12', '#fb923c'],
+        TOTS: ['#0e7490', '#67e8f9'],
+        TOTW: ['#065f46', '#34d399'],
+        SPECIAL: ['#78350f', '#fbbf24'],
+        BASE: ['#1e293b', '#94a3b8'],
+      }[edition] || ['#1e293b', '#94a3b8'];
+
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">
+        <defs>
+          <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="${palette[0]}"/>
+            <stop offset="100%" stop-color="#020617"/>
+          </linearGradient>
+        </defs>
+        <rect width="160" height="160" rx="24" fill="url(#bg)"/>
+        <circle cx="80" cy="58" r="28" fill="#e2e8f0" opacity="0.22"/>
+        <path d="M30 146 C34 108, 126 108, 130 146 Z" fill="#e2e8f0" opacity="0.22"/>
+        <text x="80" y="68" text-anchor="middle" fill="#ffffff" font-family="Cairo,sans-serif" font-size="26" font-weight="800">${escapeHtml(initials)}</text>
+        <rect x="24" y="114" width="112" height="28" rx="10" fill="#020617" opacity="0.82"/>
+        <text x="80" y="133" text-anchor="middle" fill="${palette[1]}" font-family="Cairo,sans-serif" font-size="13" font-weight="700">${escapeHtml(pos)} ${ovr}</text>
+      </svg>`;
+      return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
+    }
+
+    function getPlayerPhotoSrc(p) {
+      const baseName = getBasePlayerName(p.name);
+      return photoCache[baseName] || p.fallbackPhoto;
+    }
+
+    function makeCoachPhotoDataUri(name, ovr) {
+      const initials = name.replace(/\(مدرب\)/g, '').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('');
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">
+        <defs>
+          <linearGradient id="cbg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#1e293b"/>
+            <stop offset="100%" stop-color="#020617"/>
+          </linearGradient>
+        </defs>
+        <rect width="160" height="160" rx="24" fill="url(#cbg)"/>
+        <circle cx="80" cy="58" r="28" fill="#f59e0b" opacity="0.22"/>
+        <path d="M30 146 C34 108, 126 108, 130 146 Z" fill="#f59e0b" opacity="0.2"/>
+        <text x="80" y="68" text-anchor="middle" fill="#fef3c7" font-family="Cairo,sans-serif" font-size="24" font-weight="800">${escapeHtml(initials)}</text>
+        <rect x="24" y="114" width="112" height="28" rx="10" fill="#020617" opacity="0.88"/>
+        <text x="80" y="133" text-anchor="middle" fill="#fbbf24" font-family="Cairo,sans-serif" font-size="13" font-weight="700">OVR ${ovr}</text>
+      </svg>`;
+      return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
+    }
+
+    function getCoachPhotoSrc(c) {
+      return photoCache[c.name] || makeCoachPhotoDataUri(c.name, c.ovr);
+    }
+
+    function buildTraitsAndPlaystyles(pos, ovr, edition, i, baseName) {
+      const custom = PLAYER_SPECIAL_PROFILES[baseName];
+      if (custom) {
+        return { traits: custom.traits, playstyles: custom.playstyles };
+      }
+      const bank = {
+        FWD: {
+          traits: ['إنهاء حاسم', 'انطلاق خلف الدفاع', 'تسديد مقوس', 'ضغط هجومي'],
+          playstyles: ['Quick Step', 'Finesse Shot', 'Technical', 'Power Shot'],
+        },
+        MID: {
+          traits: ['رؤية تمرير', 'ضبط الإيقاع', 'تحرك بين الخطوط', 'دقة كرات ثابتة'],
+          playstyles: ['Incisive Pass', 'Tiki Taka', 'Press Proven', 'Pinged Pass'],
+        },
+        DEF: {
+          traits: ['قراءة اللعب', 'تغطية عكسية', 'صلابة هوائية', 'تدخل نظيف'],
+          playstyles: ['Anticipate', 'Intercept', 'Bruiser', 'Jockey'],
+        },
+        GK: {
+          traits: ['رد فعل سريع', 'خروج من المرمى', 'تصدٍ للانفرادات', 'توزيع دقيق'],
+          playstyles: ['Footwork', 'Far Throw', 'Deflector', 'Cross Claimer'],
+        },
+      }[pos] || { traits: ['توازن تكتيكي'], playstyles: ['Relentless'] };
+
+      const traits = [
+        bank.traits[i % bank.traits.length],
+        bank.traits[(i + 1) % bank.traits.length],
+      ];
+      if (ovr >= 90 || edition === 'ICON' || edition === 'TOTS') {
+        traits.push('سمة نجم حاسم');
+      }
+      const p1 = bank.playstyles[i % bank.playstyles.length];
+      const p2 = bank.playstyles[(i + 2) % bank.playstyles.length];
+      const star = (edition === 'ICON' || edition === 'TOTS' || ovr >= 92) ? `${p1}+` : p1;
+      return { traits, playstyles: Array.from(new Set([star, p2])) };
+    }
+
+    function buildPlayersCatalog() {
+      const positions = ['FWD', 'MID', 'DEF', 'GK'];
+      const editions = ['BASE', 'TOTW', 'SPECIAL', 'ICON', 'TOTS', 'HERO'];
+      const nats = ['EG', 'AR', 'PT', 'FR', 'ES', 'BR', 'DE', 'IT', 'ENG', 'NL', 'MA', 'DZ', 'SA'];
+      const clubs = ['Legends', 'Real Madrid', 'Barcelona', 'Man City', 'Liverpool', 'Bayern', 'PSG', 'Inter', 'Al Ahly', 'Al Hilal'];
+      const list = [];
+
+      for (let i = 0; i < PLAYER_QUOTA; i++) {
+        const baseName = RAW_PLAYER_LINES[i % RAW_PLAYER_LINES.length];
+        const name = i < RAW_PLAYER_LINES.length ? baseName : `${baseName} #${Math.floor(i / RAW_PLAYER_LINES.length) + 1}`;
+        const override = i < RAW_PLAYER_LINES.length ? PLAYER_SPECIAL_PROFILES[baseName] : null;
+
+        const pos = override?.pos || (i % 16 === 0 ? 'GK' : positions[i % 3]);
+        const edition = override?.edition || (i % 15 === 0 ? 'ICON' : i % 9 === 0 ? 'HERO' : i % 6 === 0 ? 'TOTS' : editions[i % editions.length]);
+        const ovr = override?.ovr || Math.max(76, Math.min(97, 80 + ((i * 7) % 16) + (edition === 'ICON' ? 3 : 0)));
+        const price = (ovr - 68) * 14000;
+        const avatarSvg = makePlayerPhotoDataUri(name, pos, ovr, edition);
+        const { traits, playstyles } = buildTraitsAndPlaystyles(pos, ovr, edition, i, baseName);
+
+        const stats = override?.stats || {
+          pac: Math.min(99, Math.max(50, pos === 'GK' ? 56 : ovr + ((i % 5) - 2))),
+          sho: Math.min(99, Math.max(44, pos === 'GK' ? 48 : pos === 'FWD' ? ovr + 1 : ovr - 12)),
+          pas: Math.min(99, Math.max(55, pos === 'MID' ? ovr + 2 : ovr - 6)),
+          dri: Math.min(99, Math.max(54, pos === 'GK' ? 58 : ovr + 1)),
+          def: Math.min(99, Math.max(36, pos === 'DEF' || pos === 'GK' ? ovr + 2 : ovr - 20)),
+          phy: Math.min(99, Math.max(58, ovr - 3)),
+        };
+
+        list.push({
+          id: `p_${i + 1}`,
+          name,
+          baseName,
+          pos,
+          ovr,
+          edition,
+          nat: override?.nat || nats[i % nats.length],
+          club: override?.club || (edition === 'ICON' ? 'Legends' : clubs[i % clubs.length]),
+          price,
+          num: override?.num || ((i % 99) + 1),
+          photo: avatarSvg,
+          fallbackPhoto: avatarSvg,
+          stats,
+          traits,
+          playstyles,
+        });
+      }
+      return list;
+    }
+
+    function buildCoachTactics(coach) {
+      const stylePresets = {
+        'استحواذ': { pressure: 'ضغط عالٍ منسق', tempo: 'متدرج ومنضبط', attackNote: 'مثلثات تمرير وكسر أنصاف المساحات', midNote: 'تدوير الكرة وتثبيت الإيقاع', defenseNote: 'تغطية عكسية وبناء من الخلف' },
+        'ضغط عالٍ': { pressure: 'ضغط عكسي شرس', tempo: 'مرتفع ومباشر', attackNote: 'انطلاقات سريعة خلف الخطوط', midNote: 'استعادة فورية للكرة في الثلث الأخير', defenseNote: 'مصيدة تسلل وتقارب خطوط' },
+        'مرتدات سريعة': { pressure: 'كتلة متوسطة/منخفضة', tempo: 'خاطف عند الاسترداد', attackNote: 'تمريرات طولية عمودية للأطراف', midNote: 'تأمين العمق ومنع الاختراق', defenseNote: 'انضباط صارم داخل المنطقة' },
+        'توازن هجومي': { pressure: 'ضغط انتقائي', tempo: 'متوازن مع تسارع مفاجئ', attackNote: 'تنوع بين العمق والعرضيات', midNote: 'ربط سريع بين الدفاع والهجوم', defenseNote: 'تنظيم جماعي وثبات في الكرات الثابتة' },
+      };
+      const preset = stylePresets[coach.style] || stylePresets['توازن هجومي'];
+      const formations = Array.from(new Set([coach.formation, '4-3-3', '4-2-3-1', '4-4-2']));
+      return { formations, ...preset };
+    }
+
+    const COACH_TACTICS_MAP = Object.fromEntries(COACHES.map(c => [c.id, buildCoachTactics(c)]));
+    const PLAYERS_CATALOG = buildPlayersCatalog();
+
+    function createDefaultPlayerOwnership(players) {
+      const ownership = {};
+      players.slice(0, 6).forEach((p, idx) => {
+        const rival = RIVAL_CLUBS[idx % RIVAL_CLUBS.length];
+        ownership[p.id] = { ownerCode: rival.code, ownerName: rival.name };
+      });
+      return ownership;
+    }
+
+    function createDefaultCoachOwnership() {
+      const ownership = {};
+      if (COACHES[1]) ownership[COACHES[1].id] = { ownerCode: 'BOT-RMA', ownerName: 'ريال مدريد التجريبي' };
+      if (COACHES[2]) ownership[COACHES[2].id] = { ownerCode: 'BOT-LIV', ownerName: 'ليفربول التجريبي' };
+      return ownership;
+    }
+
+    function generateClubCode() {
+      return '#PCL-' + Math.floor(1000 + Math.random() * 9000);
+    }
+
+    const INITIAL_STATE = {
+      isLoggedIn: false,
+      club: {
+        name: '',
+        username: '',
+        code: generateClubCode(),
+        budget: 500000000,
+        ownedIds: [],
+        ownedCoachIds: [],
+      },
+      players: PLAYERS_CATALOG,
+      playerOwnership: createDefaultPlayerOwnership(PLAYERS_CATALOG),
+      coachOwnership: createDefaultCoachOwnership(),
+      coachFormations: {},
+      tournaments: TOURNAMENTS,
+      awards: AWARDS,
+      matches: [],
+      negotiations: [],
+      friends: [],
+      chat: [
+        { sender: 'النظام', text: 'مرحباً بك في ProCards League v5! تم ربط الأونلاين بمشروعك على Firebase.', at: '21:00', ts: Date.now() - 60000 },
+      ],
+      selectedCoachId: null,
+      activeTab: 'catalog',
+      negFilter: 'ALL',
+      search: '',
+      posFilter: 'ALL',
+      editionFilter: 'ALL',
+      playstyleFilter: 'ALL',
+      coachSearch: '',
+      page: 1,
+      selectedPlayerId: null,
+      negotiateModal: null,
+      profileModalOpen: false,
+      onlineRooms: [],
+      activeRoomId: null,
+      createRoomModal: null,
+      onlineReady: false,
+      repairLogs: [],
+      toast: null,
+      onlineChatUnsub: null,
+      onlineRoomsUnsub: null,
+    };
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return structuredClone(INITIAL_STATE);
+        const parsed = JSON.parse(raw);
+        const base = structuredClone(INITIAL_STATE);
+        const ownedCoachIds = Array.isArray(parsed.club?.ownedCoachIds) ? parsed.club.ownedCoachIds : [];
+        const coachOwnership = { ...base.coachOwnership, ...(parsed.coachOwnership || {}) };
+        ownedCoachIds.forEach(cid => {
+          coachOwnership[cid] = { ownerCode: parsed.club?.code || base.club.code, ownerName: parsed.club?.name || base.club.name };
+        });
+        return {
+          ...base,
+          ...parsed,
+          isLoggedIn: Boolean(parsed.isLoggedIn && parsed.club?.name && parsed.club?.username),
+          club: { ...base.club, ...(parsed.club || {}), ownedCoachIds },
+          players: PLAYERS_CATALOG,
+          playerOwnership: { ...base.playerOwnership, ...(parsed.playerOwnership || {}) },
+          coachOwnership,
+          coachFormations: { ...base.coachFormations, ...(parsed.coachFormations || {}) },
+          selectedCoachId: ownedCoachIds.includes(parsed.selectedCoachId) ? parsed.selectedCoachId : (ownedCoachIds[0] || null),
+          tournaments: Array.isArray(parsed.tournaments) && parsed.tournaments.length === 3 ? parsed.tournaments : TOURNAMENTS,
+          awards: Array.isArray(parsed.awards) && parsed.awards.length === 6 ? parsed.awards : AWARDS,
+          onlineRooms: Array.isArray(parsed.onlineRooms) ? parsed.onlineRooms : [],
+        };
+      } catch {
+        return structuredClone(INITIAL_STATE);
+      }
+    }
+
+    let state = loadState();
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          isLoggedIn: state.isLoggedIn,
+          club: state.club,
+          playerOwnership: state.playerOwnership,
+          coachOwnership: state.coachOwnership,
+          coachFormations: state.coachFormations,
+          tournaments: state.tournaments,
+          awards: state.awards,
+          matches: state.matches,
+          negotiations: state.negotiations,
+          friends: state.friends,
+          chat: state.chat.slice(-50),
+          selectedCoachId: state.selectedCoachId,
+          onlineRooms: state.onlineRooms,
+        }));
+      } catch {}
+    }
+
+    function showToast(msg) {
+      state.toast = msg;
+      render();
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => { state.toast = null; render(); }, 3200);
+    }
+
+    function getMyTeamPower() {
+      const coach = COACHES.find(c => c.id === state.selectedCoachId) || COACHES[0];
+      const ownedPlayers = state.club.ownedIds.map(id => state.players.find(p => p.id === id)).filter(Boolean);
+      const squadAvg = ownedPlayers.length ? ownedPlayers.reduce((s, p) => s + p.ovr, 0) / ownedPlayers.length : 82;
+      const coachBoost = (coach.atkBonus + coach.midBonus + coach.defBonus) * 0.4;
+      return Math.round(squadAvg + coachBoost);
+    }
+
+    function computeStandings(room) {
+      const map = {};
+      (room.players || []).forEach(pl => {
+        map[pl.code] = { code: pl.code, name: pl.name, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, gd: 0, pts: 0 };
+      });
+      (room.matches || []).forEach(m => {
+        if (m.status !== 'DONE') return;
+        const h = map[m.homeCode];
+        const a = map[m.awayCode];
+        if (!h || !a) return;
+        h.p += 1; a.p += 1;
+        h.gf += m.homeGoals; h.ga += m.awayGoals;
+        a.gf += m.awayGoals; a.ga += m.homeGoals;
+        if (m.homeGoals > m.awayGoals) { h.w += 1; h.pts += 3; a.l += 1; }
+        else if (m.homeGoals < m.awayGoals) { a.w += 1; a.pts += 3; h.l += 1; }
+        else { h.d += 1; a.d += 1; h.pts += 1; a.pts += 1; }
+      });
+      return Object.values(map).map(r => ({ ...r, gd: r.gf - r.ga }))
+        .sort((x, y) => y.pts - x.pts || y.gd - x.gd || y.gf - x.gf);
+    }
+
+    function simulateSeasonAwards(room) {
+      const table = computeStandings(room);
+      if (!table.length) return;
+      const pick = (scoreFn, reasonFn) => {
+        const ranked = [...table].sort((a, b) => scoreFn(b) - scoreFn(a));
+        const w = ranked[0];
+        return { code: w.code, name: w.name, reason: reasonFn(w) };
+      };
+
+      const winners = {
+        aw_top_scorer: pick(r => r.gf * 10 + Math.random() * 4, r => `سجل ${r.gf} هدفاً في البطولة`),
+        aw_golden_boot: pick(r => r.gf * 12 + r.gd * 2 + Math.random() * 5, r => `أفضل فعالية هجومية (${r.gf} هدف، فارق ${r.gd})`),
+        aw_ballon_dor: pick(r => r.pts * 15 + r.gd * 4 + (r.code === room.championCode ? 30 : 0) + Math.random() * 6, r => r.code === room.championCode ? 'البطل وأفضل أداء شامل في الموسم' : `أعلى تقييم موسم (${r.pts} نقطة)`),
+        aw_golden_glove: pick(r => -r.ga * 12 + r.w * 4 + Math.random() * 3, r => `أقوى دفاع (استقبل ${r.ga} هدفاً فقط)`),
+        aw_puskas: pick(r => r.gf * 3 + Math.random() * 25, r => 'هدف الموسم الأجمل بتصويت الذكاء الاصطناعي'),
+        aw_fair_play: pick(r => -r.l * 5 + Math.random() * 15, r => 'أعلى انضباط وروح رياضية في المباريات'),
+      };
+
+      state.awards = state.awards.map(a => {
+        const w = winners[a.id];
+        if (!w) return a;
+        return {
+          ...a,
+          unlocked: true,
+          claimed: false,
+          winnerCode: w.code,
+          winnerName: w.name,
+          reason: w.reason,
+        };
+      });
+      saveState();
+    }
+
+    async function persistRoom(room) {
+      const idx = state.onlineRooms.findIndex(r => r.id === room.id);
+      if (idx >= 0) state.onlineRooms[idx] = room;
+      else state.onlineRooms.unshift(room);
+      saveState();
+      const fb = window.__PCL_FB;
+      if (fb && fb.getDb() && fb.getUser()) {
+        try {
+          await fb.setDoc(fb.doc(fb.getDb(), 'artifacts', fb.appId, 'public', 'data', 'rooms', room.id), room);
+        } catch (err) {
+          console.warn('Room sync error:', err);
+        }
+      }
+      render();
+    }
+
+    function autoRepair() {
+      const logs = [];
+      const validIds = new Set(state.players.map(p => p.id));
+      state.club.ownedIds = Array.from(new Set(state.club.ownedIds.filter(id => validIds.has(id))));
+      const validCoachIds = new Set(COACHES.map(c => c.id));
+      state.club.ownedCoachIds = Array.from(new Set((state.club.ownedCoachIds || []).filter(id => validCoachIds.has(id))));
+      if (!state.club.ownedCoachIds.length) state.club.ownedCoachIds = ['coach_guardiola_ai'];
+      state.club.ownedCoachIds.forEach(cid => {
+        state.coachOwnership[cid] = { ownerCode: state.club.code, ownerName: state.club.name };
+      });
+      if (!state.club.ownedCoachIds.includes(state.selectedCoachId)) state.selectedCoachId = state.club.ownedCoachIds[0];
+      if (!Number.isFinite(state.club.budget) || state.club.budget < 0) state.club.budget = 500000000;
+      logs.push(`تم التحقق من ${state.players.length} لاعب و${COACHES.length} مدرب بنجاح.`);
+      state.repairLogs = logs;
+      saveState();
+      showToast('تم فحص وإصلاح البيانات تلقائياً');
+    }
+
+    function render() {
+      if (!state.isLoggedIn) {
+        document.getElementById('app').innerHTML = `
+          <div class="min-h-screen flex items-center justify-center p-4">
+            <div class="w-full max-w-md bg-slate-900/95 border border-slate-700/80 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 animate-fade-in">
+              <div class="flex flex-col items-center text-center gap-3">
+                <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-600 flex items-center justify-center text-slate-950 font-black text-2xl shadow-lg shadow-amber-500/25">P5</div>
+                <div>
+                  <h1 class="text-xl sm:text-2xl font-black tracking-tight text-white">ProCards League v5</h1>
+                  <p class="text-xs text-slate-400 mt-1">أنشئ ناديك الفارغ برصيد <span class="text-amber-300 font-bold">500 مليون</span> وادخل الدوريات ضد لاعبين حقيقيين</p>
+                </div>
+              </div>
+              <form onsubmit="window.pclCreateClubLogin(event)" class="space-y-4">
+                <div class="space-y-1.5">
+                  <label class="block text-xs font-bold text-slate-300">اسم المدرب / المستخدم</label>
+                  <input id="loginUsername" required placeholder="مثال: ahmed_pro" class="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm focus:outline-none focus:border-amber-400"/>
+                </div>
+                <div class="space-y-1.5">
+                  <label class="block text-xs font-bold text-slate-300">اسم ناديك</label>
+                  <input id="loginClubName" required placeholder="مثال: نادي النسور" class="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm focus:outline-none focus:border-amber-400"/>
+                </div>
+                <button type="submit" class="w-full py-3 rounded-xl bg-gradient-to-l from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/20 transition">
+                  دخول وبدء بناء النادي
+                </button>
+                ${state.club?.name && state.club?.username ? `
+                  <button type="button" onclick="window.pclResumeClub()" class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-emerald-500/40 text-emerald-300 font-bold text-xs transition">
+                    العودة لناديي الحالي: ${escapeHtml(state.club.name)} (${escapeHtml(state.club.code)})
+                  </button>
+                ` : ''}
+              </form>
+              <div class="text-center text-[11px] text-slate-500 border-t border-slate-800 pt-4">
+                لا يلزم كلمة مرور • متصل بـ Firebase Online
+              </div>
+            </div>
+          </div>
+          ${state.toast ? `
+            <div class="fixed bottom-4 left-4 z-50 px-4 py-2.5 rounded-xl bg-slate-800 border border-amber-400/50 text-xs font-bold text-amber-200 shadow-xl animate-fade-in">
+              ${escapeHtml(state.toast)}
+            </div>
+          ` : ''}
+        `;
+        return;
+      }
+
+      const ownedSet = new Set(state.club.ownedIds);
+      const ownedCoachSet = new Set(state.club.ownedCoachIds || []);
+      const ownedCoaches = COACHES.filter(c => ownedCoachSet.has(c.id));
+      const teamPower = getMyTeamPower();
+
+      const q = state.search.trim().toLowerCase();
+      const filtered = state.players.filter(p => {
+        if (q && !p.name.toLowerCase().includes(q) && !p.club.toLowerCase().includes(q) && !p.nat.toLowerCase().includes(q)) return false;
+        if (state.posFilter !== 'ALL' && p.pos !== state.posFilter) return false;
+        if (state.editionFilter !== 'ALL' && p.edition !== state.editionFilter) return false;
+        if (state.playstyleFilter !== 'ALL' && !(p.playstyles || []).some(ps => ps.replace('+', '') === state.playstyleFilter)) return false;
+        return true;
+      });
+
+      const pageSize = 24;
+      const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+      state.page = Math.min(state.page, totalPages);
+      const pageItems = filtered.slice((state.page - 1) * pageSize, state.page * pageSize);
+
+      const cq = state.coachSearch.trim().toLowerCase();
+      const filteredCoaches = COACHES.filter(c => !cq || c.name.toLowerCase().includes(cq) || c.club.toLowerCase().includes(cq) || c.style.toLowerCase().includes(cq));
+
+      const activeCoach = ownedCoaches.find(c => c.id === state.selectedCoachId) || ownedCoaches[0] || COACHES[0];
+      const activeTactics = COACH_TACTICS_MAP[activeCoach.id] || buildCoachTactics(activeCoach);
+      const activeFormation = state.coachFormations[activeCoach.id] || activeCoach.formation;
+      const selectedPlayer = state.players.find(p => p.id === state.selectedPlayerId) || null;
+      const filteredNegs = state.negotiations.filter(n => state.negFilter === 'ALL' || n.kind === state.negFilter);
+      const ownedPlayersList = state.club.ownedIds.map(id => state.players.find(p => p.id === id)).filter(Boolean);
+
+      document.getElementById('app').innerHTML = `
+        <header class="sticky top-0 z-30 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/80 shadow-lg">
+          <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-600 flex items-center justify-center text-slate-950 font-black text-lg shadow-lg shadow-amber-500/20">P5</div>
+              <div>
+                <h1 class="text-base sm:text-lg font-black tracking-tight">ProCards League v5 — Manager Mode</h1>
+                <p class="text-xs text-slate-400">${escapeHtml(state.club.name)} • ${escapeHtml(state.club.code)} • قوة <span class="text-emerald-400 font-bold">${teamPower}</span> • مدربك: <span class="text-amber-300 font-bold">${escapeHtml(activeCoach.name)}</span></p>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <div id="photoLoadingIndicator" class="hidden px-2.5 py-1.5 rounded-xl bg-sky-500/15 border border-sky-400/40 text-sky-200 font-bold flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-sky-400 animate-pulse"></span>
+                جاري تحميل الصور...
+              </div>
+              <button onclick="window.pclAutoRepair()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition">إصلاح تلقائي</button>
+              <button onclick="window.pclExportJson()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-bold transition">تصدير JSON</button>
+              <button onclick="window.pclLogout()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold transition">تبديل النادي</button>
+              <button onclick="window.pclReset()" class="px-3 py-1.5 rounded-xl bg-rose-950 hover:bg-rose-900 border border-rose-700/50 text-rose-200 font-bold transition">إعادة ضبط</button>
+              <div class="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/50 text-amber-200 font-extrabold">الرصيد: ${formatCoins(state.club.budget)}</div>
+              <div class="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800">اللاعبون: ${state.players.length} / ${PLAYER_QUOTA}</div>
+              <div class="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800">المدربون: ${COACHES.length} / ${COACH_QUOTA}</div>
+            </div>
+          </div>
+
+          <nav class="max-w-7xl mx-auto px-4 pb-2.5 flex gap-2 overflow-x-auto scrollbar-thin">
+            ${[
+              ['catalog', `الكتالوج (${state.players.length} لاعب)`],
+              ['packs', 'البكجات (Packs)'],
+              ['coaches', `المدربون (${COACHES.length})`],
+              ['squad', `التشكيلة ومدربك (${ownedCoaches.length})`],
+              ['tournaments', 'البطولات الأونلاين والجوائز'],
+              ['matches', 'المحاكاة (وضع المدرب)'],
+              ['social', `التفاوض (${state.negotiations.filter(n => n.status==='PENDING'||n.status==='COUNTERED').length}) والشات`],
+            ].map(([id, label]) => `
+              <button onclick="window.pclTab('${id}')" class="px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition ${
+                state.activeTab === id ? 'bg-amber-500 text-slate-950 shadow-md shadow-amber-500/20' : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+              }">${label}</button>
+            `).join('')}
+          </nav>
+        </header>
+
+        <main class="max-w-7xl w-full mx-auto px-4 py-5 space-y-5 flex-1 animate-fade-in">
+          ${state.repairLogs.length ? `
+            <div class="bg-emerald-950/50 border border-emerald-500/40 rounded-2xl p-3.5 text-xs text-emerald-200 flex items-start justify-between gap-3">
+              <ul class="list-disc pr-4 space-y-0.5">${state.repairLogs.map(l => `<li>${escapeHtml(l)}</li>`).join('')}</ul>
+              <button onclick="window.pclClearLogs()" class="text-emerald-300 hover:text-white font-bold">إغلاق</button>
+            </div>
+          ` : ''}
+
+          ${state.activeTab === 'catalog' ? `
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 flex flex-wrap gap-3 items-center justify-between shadow-lg">
+              <div class="flex flex-wrap gap-2">
+                <input oninput="window.pclSearch(this.value)" value="${escapeHtml(state.search)}" placeholder="ابحث عن روبينهو، أدريانو، رونالدينيو، ميسي..." class="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs w-64 focus:outline-none focus:border-amber-400"/>
+                <select onchange="window.pclPos(this.value)" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs focus:outline-none focus:border-amber-400">
+                  <option value="ALL" ${state.posFilter==='ALL'?'selected':''}>كل المراكز</option>
+                  <option value="FWD" ${state.posFilter==='FWD'?'selected':''}>هجوم FWD</option>
+                  <option value="MID" ${state.posFilter==='MID'?'selected':''}>وسط MID</option>
+                  <option value="DEF" ${state.posFilter==='DEF'?'selected':''}>دفاع DEF</option>
+                  <option value="GK" ${state.posFilter==='GK'?'selected':''}>حارس GK</option>
+                </select>
+                <select onchange="window.pclEdition(this.value)" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs focus:outline-none focus:border-amber-400">
+                  <option value="ALL" ${state.editionFilter==='ALL'?'selected':''}>كل النسخ</option>
+                  ${Object.entries(EDITION_META).map(([k, v]) => `<option value="${k}" ${state.editionFilter===k?'selected':''}>${v.label}</option>`).join('')}
+                </select>
+                <select onchange="window.pclPlaystyle(this.value)" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs focus:outline-none focus:border-amber-400">
+                  <option value="ALL" ${state.playstyleFilter==='ALL'?'selected':''}>كل البلاي ستايل</option>
+                  <option value="Trickster" ${state.playstyleFilter==='Trickster'?'selected':''}>Trickster</option>
+                  <option value="Technical" ${state.playstyleFilter==='Technical'?'selected':''}>Technical</option>
+                  <option value="Power Shot" ${state.playstyleFilter==='Power Shot'?'selected':''}>Power Shot</option>
+                  <option value="Finesse Shot" ${state.playstyleFilter==='Finesse Shot'?'selected':''}>Finesse Shot</option>
+                  <option value="Quick Step" ${state.playstyleFilter==='Quick Step'?'selected':''}>Quick Step</option>
+                </select>
+              </div>
+              <div class="text-xs text-slate-400 font-semibold">النتائج: <span class="text-amber-300">${filtered.length}</span> • صفحة ${state.page} من ${totalPages}</div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+              ${pageItems.map(p => {
+                const isOwned = ownedSet.has(p.id);
+                const owner = state.playerOwnership?.[p.id];
+                const ownedByRival = !isOwned && owner && owner.ownerCode !== state.club.code;
+                const ed = EDITION_META[p.edition] || EDITION_META.BASE;
+                const src = getPlayerPhotoSrc(p);
+                const isCached = Boolean(photoCache[p.baseName]);
+                return `
+                  <div class="player-card bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-amber-500/50 rounded-2xl p-3.5 flex flex-col gap-2.5 transition shadow-md">
+                    <div class="flex items-center gap-3">
+                      <button onclick="window.pclOpenPlayer('${p.id}')" class="w-16 h-16 rounded-2xl overflow-hidden border border-slate-700 bg-slate-800 shrink-0 shadow-inner">
+                        <img data-player-base="${escapeHtml(p.baseName)}" src="${src}" alt="${escapeHtml(p.name)}" loading="lazy" onerror="this.src='${p.fallbackPhoto}'" class="player-img w-full h-full object-cover object-top ${isCached ? '' : 'opacity-80'}"/>
+                      </button>
+                      <div class="min-w-0 flex-1">
+                        <button onclick="window.pclOpenPlayer('${p.id}')" class="font-bold text-sm hover:text-amber-300 truncate block text-right transition">${escapeHtml(p.name)}</button>
+                        <div class="text-[11px] text-slate-400 truncate">${escapeHtml(p.club)} • ${escapeHtml(p.nat)} • #${p.num}</div>
+                        <div class="flex gap-1 mt-1 flex-wrap">
+                          <span class="text-[10px] px-1.5 py-0.5 rounded border ${ed.badge}">${ed.label}</span>
+                          <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-bold">${p.pos} ${p.ovr}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="flex flex-wrap gap-1 text-[10px]">
+                      ${(p.playstyles || []).map(ps => `<span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-200 border border-amber-500/30 font-bold">${escapeHtml(ps)}</span>`).join('')}
+                      ${(p.traits || []).slice(0, 2).map(tr => `<span class="px-1.5 py-0.5 rounded bg-slate-950 text-slate-300 border border-slate-800">${escapeHtml(tr)}</span>`).join('')}
+                    </div>
+                    <div class="grid grid-cols-6 gap-1 text-center text-[10px]">
+                      ${[['PAC',p.stats.pac],['SHO',p.stats.sho],['PAS',p.stats.pas],['DRI',p.stats.dri],['DEF',p.stats.def],['PHY',p.stats.phy]].map(([k,v]) => `
+                        <div class="bg-slate-950 rounded-lg py-1 border border-slate-800/80"><div class="text-slate-500">${k}</div><div class="font-bold">${v}</div></div>
+                      `).join('')}
+                    </div>
+                    <div class="flex items-center justify-between pt-2 border-t border-slate-800/80 mt-auto">
+                      <span class="text-xs font-extrabold text-amber-300">${formatCoins(p.price)}</span>
+                      ${isOwned
+                        ? `<button onclick="window.pclSell('${p.id}')" class="px-3 py-1.5 rounded-xl bg-rose-900/70 hover:bg-rose-800 text-rose-100 text-xs font-bold transition">بيع</button>`
+                        : ownedByRival
+                          ? `<button onclick="window.pclOpenNeg('PLAYER','${p.id}')" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition">تفاوض</button>`
+                          : `<button onclick="window.pclBuy('${p.id}')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition">شراء</button>`
+                      }
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+
+            <div class="flex justify-center gap-3 pt-2">
+              <button onclick="window.pclPage(${state.page - 1})" ${state.page<=1?'disabled':''} class="px-4 py-2 rounded-xl bg-slate-900 border border-slate-800 hover:border-amber-500/40 text-xs font-bold disabled:opacity-40 transition">السابق</button>
+              <span class="px-4 py-2 rounded-xl bg-slate-900/60 border border-slate-800 text-xs text-slate-300 font-bold">${state.page} / ${totalPages}</span>
+              <button onclick="window.pclPage(${state.page + 1})" ${state.page>=totalPages?'disabled':''} class="px-4 py-2 rounded-xl bg-slate-900 border border-slate-800 hover:border-amber-500/40 text-xs font-bold disabled:opacity-40 transition">التالي</button>
+            </div>
+          ` : ''}
+
+          ${state.activeTab === 'packs' ? `
+            <div class="space-y-4">
+              <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 class="font-extrabold text-base text-amber-300">متجر البكجات (Packs)</h2>
+                  <p class="text-xs text-slate-400">افتح بكجات عشوائية واحصل على لاعبين مميزين فوراً لإضافتهم إلى تشكيلتك.</p>
+                </div>
+                <div class="text-xs font-bold text-emerald-300">رصيدك الحالي: ${formatCoins(state.club.budget)}</div>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                ${[
+                  { id: 'SILVER', name: 'بكج فضي (Silver Pack)', price: 1500000, desc: 'لاعب واحد بتقييم 78 إلى 85', color: 'from-slate-600 to-slate-800 border-slate-500/50' },
+                  { id: 'GOLD', name: 'بكج ذهبي (Gold Pack)', price: 6000000, desc: 'لاعب واحد بتقييم 85 إلى 89', color: 'from-amber-600/80 to-yellow-900/80 border-amber-400/60' },
+                  { id: 'ICON', name: 'بكج الأيقونات (ICON Pack)', price: 18000000, desc: 'لاعب HERO أو ICON أو TOTS مضمون (90+)', color: 'from-fuchsia-700/80 to-purple-950 border-fuchsia-400/60' },
+                ].map(pack => `
+                  <div class="bg-gradient-to-br ${pack.color} border rounded-3xl p-5 flex flex-col justify-between gap-4 shadow-xl">
+                    <div class="space-y-2">
+                      <div class="w-12 h-12 rounded-2xl bg-black/30 flex items-center justify-center text-2xl">🎁</div>
+                      <h3 class="text-base font-black text-white">${pack.name}</h3>
+                      <p class="text-xs text-slate-200/90">${pack.desc}</p>
+                    </div>
+                    <div class="flex items-center justify-between gap-2 pt-3 border-t border-white/15">
+                      <span class="text-sm font-black text-amber-200">${formatCoins(pack.price)}</span>
+                      <button onclick="window.pclOpenPack('${pack.id}')" class="px-4 py-2 rounded-xl bg-white text-slate-950 hover:bg-amber-200 text-xs font-black transition shadow-lg">فتح البكج</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+              ${state.lastPackPull ? `
+                <div class="bg-slate-900 border-2 border-amber-400/70 rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4 animate-fade-in shadow-2xl">
+                  <div class="flex items-center gap-4">
+                    <div class="w-20 h-20 rounded-2xl overflow-hidden border-2 border-amber-400 bg-slate-800 shrink-0">
+                      <img data-player-base="${escapeHtml(state.lastPackPull.baseName)}" src="${getPlayerPhotoSrc(state.lastPackPull)}" alt="${escapeHtml(state.lastPackPull.name)}" onerror="this.src='${state.lastPackPull.fallbackPhoto}'" class="w-full h-full object-cover object-top"/>
+                    </div>
+                    <div>
+                      <div class="text-[11px] text-amber-300 font-bold">مبروك! حصلت على لاعب جديد من البكج</div>
+                      <div class="text-lg font-black text-white">${escapeHtml(state.lastPackPull.name)}</div>
+                      <div class="text-xs text-slate-300">${state.lastPackPull.pos} • OVR ${state.lastPackPull.ovr} • ${escapeHtml(state.lastPackPull.edition)}</div>
+                    </div>
+                  </div>
+                  <button onclick="window.pclOpenPlayer('${state.lastPackPull.id}')" class="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-black">عرض البطاقة</button>
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
+
+          ${state.activeTab === 'coaches' ? `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap gap-3 items-center justify-between">
+              <input oninput="window.pclCoachSearch(this.value)" value="${escapeHtml(state.coachSearch)}" placeholder="ابحث عن مدرب أو نادي أو خطة..." class="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs w-72 focus:outline-none focus:border-amber-400"/>
+              <div class="text-xs text-slate-400">عرض <span class="text-amber-300 font-bold">${filteredCoaches.length}</span> من ${COACHES.length} مدرب • ملكية حصرية</div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              ${filteredCoaches.map(c => {
+                const owner = state.coachOwnership?.[c.id];
+                const isMine = ownedCoachSet.has(c.id) || (owner && owner.ownerCode === state.club.code);
+                const isRivalOwned = owner && owner.ownerCode !== state.club.code;
+                const isActive = c.id === activeCoach.id;
+                const tac = COACH_TACTICS_MAP[c.id] || buildCoachTactics(c);
+                const cFallback = makeCoachPhotoDataUri(c.name, c.ovr);
+                const cSrc = getCoachPhotoSrc(c);
+                const cCached = Boolean(photoCache[c.name]);
+                return `
+                  <div class="player-card bg-slate-900 border ${isActive ? 'border-amber-400 shadow-lg shadow-amber-500/10' : 'border-slate-800 hover:border-amber-500/40'} rounded-2xl p-4 flex flex-col gap-2.5 transition">
+                    <div class="flex items-start justify-between gap-2.5">
+                      <div class="flex items-center gap-3 min-w-0">
+                        <div class="w-16 h-16 rounded-2xl overflow-hidden border border-slate-700 bg-slate-800 shrink-0 shadow-inner">
+                          <img data-coach-name="${escapeHtml(c.name)}" src="${cSrc}" alt="${escapeHtml(c.name)}" loading="lazy" onerror="this.src='${cFallback}'" class="player-img w-full h-full object-cover object-top ${cCached ? 'opacity-100' : 'opacity-80'}"/>
+                        </div>
+                        <div class="min-w-0">
+                          <div class="font-bold text-sm truncate">${escapeHtml(c.name)}</div>
+                          <div class="text-xs text-slate-400 truncate">${escapeHtml(c.club)} • ${escapeHtml(c.nat)}</div>
+                          <div class="text-[11px] text-amber-200/80 mt-0.5 truncate">خطط: ${escapeHtml(tac.formations.join(' / '))}</div>
+                        </div>
+                      </div>
+                      <span class="px-2.5 py-1 rounded-xl bg-amber-500/20 text-amber-300 text-xs font-extrabold shrink-0">OVR ${c.ovr}</span>
+                    </div>
+                    <div class="text-[11px] ${isMine ? 'text-emerald-300' : isRivalOwned ? 'text-sky-300' : 'text-slate-400'} font-bold">
+                      ${isMine ? 'مملوك لناديك (حصري)' : isRivalOwned ? `متعاقد مع: ${escapeHtml(owner.ownerName)}` : 'متاح للتعاقد'}
+                    </div>
+                    <p class="text-xs text-slate-300">${escapeHtml(c.philosophy)} • ${escapeHtml(tac.pressure)}</p>
+                    <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800 mt-auto">
+                      <span class="text-xs font-bold text-amber-300">${formatCoins(c.price)}</span>
+                      <div class="flex gap-1.5">
+                        ${isMine
+                          ? `
+                            <button onclick="window.pclSignCoach('${c.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold ${isActive ? 'bg-amber-500 text-slate-950' : 'bg-sky-600 hover:bg-sky-500 text-white'}">${isActive ? 'المدرب الحالي' : 'تفعيل'}</button>
+                            <button onclick="window.pclReleaseCoach('${c.id}')" class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-rose-950 hover:bg-rose-900 text-rose-200 border border-rose-700/50">فسخ</button>
+                          `
+                          : isRivalOwned
+                            ? `<button onclick="window.pclOpenNeg('COACH','${c.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white">تفاوض</button>`
+                            : `<button onclick="window.pclSignCoach('${c.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white">تعاقد الآن</button>`
+                        }
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+
+          ${state.activeTab === 'squad' ? `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-3">
+                  <div class="w-16 h-16 rounded-2xl overflow-hidden border-2 border-amber-400/60 bg-slate-800 shrink-0 shadow-md">
+                    <img data-coach-name="${escapeHtml(activeCoach.name)}" src="${getCoachPhotoSrc(activeCoach)}" alt="${escapeHtml(activeCoach.name)}" onerror="this.src='${makeCoachPhotoDataUri(activeCoach.name, activeCoach.ovr)}'" class="w-full h-full object-cover object-top"/>
+                  </div>
+                  <div>
+                    <h2 class="font-bold text-base">المدرب المملوك النشط: ${escapeHtml(activeCoach.name)}</h2>
+                    <p class="text-xs text-slate-400">الأسلوب: ${escapeHtml(activeCoach.style)} • الخطة النشطة: <span class="text-amber-300 font-bold">${escapeHtml(activeFormation)}</span></p>
+                  </div>
+                </div>
+                <select onchange="window.pclSignCoach(this.value)" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs max-w-xs">
+                  ${ownedCoaches.map(c => `<option value="${c.id}" ${c.id===activeCoach.id?'selected':''}>${escapeHtml(c.name)} (OVR ${c.ovr})</option>`).join('')}
+                </select>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-xs text-slate-400">خطط المدرب:</span>
+                ${activeTactics.formations.map(f => `
+                  <button onclick="window.pclSetCoachFormation('${activeCoach.id}','${f}')" class="px-3 py-1.5 rounded-xl text-xs font-bold ${activeFormation===f ? 'bg-amber-500 text-slate-950' : 'bg-slate-950 border border-slate-800 text-slate-200'}">${escapeHtml(f)}</button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="rounded-3xl border border-emerald-500/40 bg-gradient-to-b from-emerald-950 via-emerald-900 to-emerald-950 p-4 sm:p-6 shadow-2xl space-y-5 relative overflow-hidden">
+              <div class="flex items-center justify-between text-xs text-emerald-200/90 font-bold border-b border-white/10 pb-2">
+                <span>ملعب التشكيلة (Pitch View) — خطة ${escapeHtml(activeFormation)}</span>
+                <span>اللاعبون في ناديك: ${ownedPlayersList.length}</span>
+              </div>
+              ${[
+                ['الهجوم (FWD)', ownedPlayersList.filter(p => p.pos === 'FWD')],
+                ['الوسط (MID)', ownedPlayersList.filter(p => p.pos === 'MID')],
+                ['الدفاع (DEF)', ownedPlayersList.filter(p => p.pos === 'DEF')],
+                ['حراسة المرمى (GK)', ownedPlayersList.filter(p => p.pos === 'GK')],
+              ].map(([lineLabel, list]) => `
+                <div class="space-y-2">
+                  <div class="text-center text-[10px] font-bold text-emerald-200/70 tracking-wide">${lineLabel}</div>
+                  <div class="flex flex-wrap justify-center gap-3">
+                    ${list.map(p => `
+                      <button onclick="window.pclOpenPlayer('${p.id}')" class="flex flex-col items-center gap-1 group">
+                        <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden border-2 border-amber-400/80 bg-slate-900 shadow-lg group-hover:scale-105 transition">
+                          <img data-player-base="${escapeHtml(p.baseName)}" src="${getPlayerPhotoSrc(p)}" alt="${escapeHtml(p.name)}" onerror="this.src='${p.fallbackPhoto}'" class="w-full h-full object-cover object-top"/>
+                        </div>
+                        <span class="px-2 py-0.5 rounded-full bg-slate-950/90 border border-slate-700 text-[10px] font-bold text-white whitespace-nowrap">${escapeHtml(p.name)} <span class="text-amber-300">${p.ovr}</span></span>
+                      </button>
+                    `).join('') || `<span class="text-[11px] text-emerald-200/40 border border-dashed border-emerald-400/30 rounded-full px-3 py-1">لا يوجد لاعبين في هذا الخط</span>`}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              ${ownedPlayersList.map(p => `
+                <div class="bg-slate-900 border border-slate-800 hover:border-amber-500/40 rounded-2xl p-3 flex items-center gap-3 transition">
+                  <button onclick="window.pclOpenPlayer('${p.id}')" class="w-14 h-14 rounded-xl overflow-hidden border border-slate-700 bg-slate-800 shrink-0">
+                    <img data-player-base="${escapeHtml(p.baseName)}" src="${getPlayerPhotoSrc(p)}" alt="${escapeHtml(p.name)}" onerror="this.src='${p.fallbackPhoto}'" class="w-full h-full object-cover object-top"/>
+                  </button>
+                  <div class="min-w-0">
+                    <button onclick="window.pclOpenPlayer('${p.id}')" class="font-bold text-sm hover:text-amber-300 truncate block">${escapeHtml(p.name)}</button>
+                    <div class="text-xs text-slate-400">${p.pos} • OVR ${p.ovr} • ${(p.playstyles || []).join(', ')}</div>
+                  </div>
+                </div>
+              `).join('') || '<div class="text-xs text-slate-400">لم تشترِ لاعبين بعد.</div>'}
+            </div>
+          ` : ''}
+
+          ${state.activeTab === 'tournaments' ? `
+            <div class="space-y-4">
+              <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 class="font-extrabold text-base text-amber-300">البطولات الأونلاين الحقيقية (Multiplayer)</h2>
+                  <p class="text-xs text-slate-400">أنشئ غرفة بطولة، أضف خصوماً تجريبيين أو انتظر لاعبين حقيقيين، وتوّج باللقب لاستلام الجائزة.</p>
+                </div>
+                <div class="flex flex-wrap gap-2 text-xs">
+                  <button onclick="window.pclOpenProfile()" class="px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 font-bold">بيانات النادي (${escapeHtml(state.club.code)})</button>
+                  <button onclick="window.pclOpenCreateRoom()" class="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold">+ إنشاء غرفة بطولة</button>
+                </div>
+              </div>
+
+              ${(() => {
+                const activeRoom = state.onlineRooms.find(r => r.id === state.activeRoomId) || null;
+                if (!activeRoom) {
+                  return `
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+                      ${state.tournaments.map(t => {
+                        const roomsForT = state.onlineRooms.filter(r => r.tournamentId === t.id);
+                        return `
+                          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                            <div class="flex items-start justify-between gap-2">
+                              <div>
+                                <div class="font-extrabold text-sm">${escapeHtml(t.name)}</div>
+                                <div class="text-xs text-slate-400">الجائزة: <span class="text-amber-300 font-bold">${formatCoins(t.prize)}</span> • ألقابك: <span class="text-emerald-300 font-bold">${t.wins}</span></div>
+                              </div>
+                              <button onclick="window.pclOpenCreateRoom('${t.id}')" class="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-bold">إنشاء غرفة</button>
+                            </div>
+                            <div class="space-y-2">
+                              ${roomsForT.map(r => {
+                                const isMember = (r.players || []).some(p => p.code === state.club.code);
+                                return `
+                                  <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs space-y-2">
+                                    <div class="font-bold text-white">${escapeHtml(r.name)}</div>
+                                    <div class="text-[11px] text-slate-400">الأندية: ${(r.players || []).length}/${r.maxPlayers} • ${r.status === 'FINISHED' ? 'انتهت' : r.status === 'ACTIVE' ? 'جارية' : 'بانتظار خصوم'}</div>
+                                    ${isMember
+                                      ? `<button onclick="window.pclOpenRoom('${r.id}')" class="w-full py-1.5 rounded-lg bg-emerald-600 text-white font-bold">دخول الغرفة</button>`
+                                      : `<button onclick="window.pclJoinRoom('${r.id}')" ${(r.players || []).length >= r.maxPlayers || r.status !== 'WAITING' ? 'disabled' : ''} class="w-full py-1.5 rounded-lg bg-sky-600 disabled:opacity-40 text-white font-bold">انضمام</button>`
+                                    }
+                                  </div>
+                                `;
+                              }).join('') || '<div class="bg-slate-950/60 border border-dashed border-slate-800 rounded-xl p-3 text-center text-[11px] text-slate-500">لا توجد غرف مفتوحة حالياً.</div>'}
+                            </div>
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+                  `;
+                }
+                const isChampion = activeRoom.championCode === state.club.code;
+                const alreadyClaimed = (activeRoom.claimedBy || []).includes(state.club.code);
+                const standings = computeStandings(activeRoom);
+                return `
+                  <div class="bg-slate-900 border border-amber-500/40 rounded-2xl p-4 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 class="font-black text-base text-white">${escapeHtml(activeRoom.name)}</h3>
+                        <p class="text-xs text-slate-400">${escapeHtml(activeRoom.tournamentName)} • الجائزة: <span class="text-amber-300 font-bold">${formatCoins(activeRoom.prize)}</span></p>
+                      </div>
+                      <div class="flex flex-wrap gap-2 text-xs">
+                        ${activeRoom.status === 'WAITING' && (activeRoom.players || []).length < activeRoom.maxPlayers ? `<button onclick="window.pclAddBotToRoom('${activeRoom.id}')" class="px-3 py-2 rounded-xl bg-sky-600 text-white font-bold">+ إضافة خصم تجريبي</button>` : ''}
+                        ${activeRoom.status === 'WAITING' && (activeRoom.players || []).length >= 2 && activeRoom.hostCode === state.club.code ? `<button onclick="window.pclStartRoom('${activeRoom.id}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold">بدء البطولة</button>` : ''}
+                        ${isChampion && !alreadyClaimed ? `<button onclick="window.pclClaimRoomPrize('${activeRoom.id}')" class="px-3.5 py-2 rounded-xl bg-amber-500 text-slate-950 font-black">استلام جائزة البطل</button>` : ''}
+                        <button onclick="window.pclLeaveRoomView()" class="px-3 py-2 rounded-xl bg-slate-800 font-bold">العودة للغرف</button>
+                      </div>
+                    </div>
+                    ${activeRoom.championName ? `<div class="bg-amber-500/15 border border-amber-400/50 rounded-xl p-3 text-xs text-amber-200 font-bold">🏆 البطل: ${escapeHtml(activeRoom.championName)}</div>` : ''}
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <div class="space-y-2">
+                        ${(activeRoom.matches || []).map(m => `
+                          <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs flex items-center justify-between gap-2">
+                            <div class="font-bold">${escapeHtml(m.homeName)} <span class="text-amber-300 mx-1">${m.status === 'DONE' ? `${m.homeGoals} - ${m.awayGoals}` : 'VS'}</span> ${escapeHtml(m.awayName)}</div>
+                            ${m.status === 'PENDING' ? `<button onclick="window.pclPlayRoomMatch('${activeRoom.id}','${m.id}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold">خوض المباراة</button>` : `<span class="text-slate-400 font-bold">انتهت</span>`}
+                          </div>
+                        `).join('') || '<div class="text-xs text-slate-500">أضف خصماً ثم ابدأ البطولة.</div>'}
+                      </div>
+                      <div>
+                        ${activeRoom.mode === 'LEAGUE' ? `
+                          <div class="overflow-x-auto bg-slate-950 border border-slate-800 rounded-xl">
+                            <table class="w-full text-[11px] text-right">
+                              <thead class="bg-slate-900 text-slate-400"><tr><th class="p-2">#</th><th class="p-2">النادي</th><th class="p-2">لعب</th><th class="p-2">ف</th><th class="p-2">ت</th><th class="p-2">خ</th><th class="p-2 text-amber-300">نقاط</th></tr></thead>
+                              <tbody>${standings.map((r, i) => `<tr class="border-t border-slate-800"><td class="p-2">${i+1}</td><td class="p-2 font-bold">${escapeHtml(r.name)}</td><td class="p-2">${r.p}</td><td class="p-2">${r.w}</td><td class="p-2">${r.d}</td><td class="p-2">${r.l}</td><td class="p-2 font-black text-amber-300">${r.pts}</td></tr>`).join('')}</tbody>
+                            </table>
+                          </div>
+                        ` : `<div class="space-y-2">${(activeRoom.players || []).map(pl => `<div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs flex justify-between"><span class="font-bold">${escapeHtml(pl.name)}</span><span class="text-amber-300 font-bold">قوة ${pl.power || 80}</span></div>`).join('')}</div>`}
+                      </div>
+                    </div>
+                  </div>
+                `;
+              })()}
+
+              <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <h2 class="font-extrabold text-base text-emerald-300">الجوائز الفردية (بعد نهاية الموسم/البطولة)</h2>
+                  <span class="text-[11px] text-slate-400">تُحسب تلقائياً بالذكاء الاصطناعي بين الأندية المشاركة عند انتهاء أي بطولة</span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  ${state.awards.map(a => {
+                    const isMine = a.unlocked && a.winnerCode === state.club.code;
+                    return `
+                    <div class="bg-slate-950 border ${isMine ? 'border-emerald-500/50' : 'border-slate-800'} rounded-xl p-3 flex flex-col justify-between gap-2 text-xs">
+                      <div class="flex items-start justify-between gap-2">
+                        <div>
+                          <div class="font-bold text-slate-100">${escapeHtml(a.name)}</div>
+                          <div class="text-amber-300 font-bold">${formatCoins(a.prize)}</div>
+                        </div>
+                        ${!a.unlocked
+                          ? `<span class="px-2 py-1 rounded-lg bg-slate-800 text-slate-400 text-[10px] font-bold">مقفلة</span>`
+                          : isMine
+                            ? `<button onclick="window.pclClaimAward('${a.id}')" class="px-2.5 py-1.5 rounded-lg ${a.claimed ? 'bg-slate-800 text-emerald-300' : 'bg-emerald-600 hover:bg-emerald-500 text-white'} font-bold">${a.claimed ? 'تم الاستلام' : 'استلام'}</button>`
+                            : `<span class="px-2 py-1 rounded-lg bg-rose-950/70 border border-rose-800/50 text-rose-200 text-[10px] font-bold">للفائز فقط</span>`
+                        }
+                      </div>
+                      <div class="text-[11px] ${a.unlocked ? 'text-slate-300' : 'text-slate-500'} border-t border-slate-800/80 pt-1.5">
+                        ${a.unlocked
+                          ? `🏆 الفائز: <span class="${isMine ? 'text-emerald-300' : 'text-amber-200'} font-bold">${escapeHtml(a.winnerName)}</span>${a.reason ? ` — ${escapeHtml(a.reason)}` : ''}`
+                          : 'العب وانهِ بطولة لتحديد الفائزين بالمحاكاة العادلة'
+                        }
+                      </div>
+                    </div>
+                  `;
+                  }).join('')}
+                </div>
+              </div>
+            </div>
+          ` : ''}
+
+          ${state.activeTab === 'matches' ? `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 class="font-bold text-base">محاكاة المباريات — ${escapeHtml(activeCoach.name)}</h2>
+                <p class="text-xs text-slate-400">الخطة: ${escapeHtml(activeFormation)} • الأسلوب: ${escapeHtml(activeCoach.style)}</p>
+              </div>
+              <button onclick="window.pclSimMatch()" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs">بدء مباراة بإدارة المدرب</button>
+            </div>
+            <div class="space-y-2.5">
+              ${state.matches.map(m => `
+                <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5 text-xs space-y-1.5">
+                  <div class="flex justify-between font-bold">
+                    <span>${escapeHtml(state.club.name)} <span class="text-amber-300">${m.goalsA} - ${m.goalsB}</span> ${escapeHtml(m.rival)}</span>
+                    <span class="text-slate-400">${escapeHtml(m.at)}</span>
+                  </div>
+                  <div class="text-slate-300">قرارات المدرب: ${escapeHtml(m.coachDecisions.join(' • '))}</div>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+
+          ${state.activeTab === 'social' ? `
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                  <h2 class="font-bold text-base">التفاوض</h2>
+                  <div class="flex gap-1.5 text-xs">
+                    ${[['ALL','الكل'],['PLAYER','لاعبون'],['COACH','مدربون']].map(([k,l]) => `<button onclick="window.pclNegFilter('${k}')" class="px-2.5 py-1 rounded-lg ${state.negFilter===k?'bg-amber-500 text-slate-950 font-bold':'bg-slate-950 border border-slate-800'}">${l}</button>`).join('')}
+                  </div>
+                </div>
+                <div class="space-y-2 max-h-96 overflow-y-auto scrollbar-thin">
+                  ${filteredNegs.map(n => `
+                    <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs space-y-2">
+                      <div class="flex justify-between"><span class="font-bold">${escapeHtml(n.targetName)}</span><span class="text-amber-300 font-bold">${escapeHtml(n.status)}</span></div>
+                      <div class="text-slate-400">${escapeHtml(n.fromClub)} → ${escapeHtml(n.toClub)} • <strong class="text-emerald-300">${formatCoins(n.amount)}</strong></div>
+                      ${n.direction==='INCOMING' && (n.status==='PENDING'||n.status==='COUNTERED') ? `
+                        <div class="flex gap-2">
+                          <button onclick="window.pclAcceptNeg('${n.id}')" class="px-3 py-1 rounded bg-emerald-600 text-white font-bold">قبول</button>
+                          <button onclick="window.pclRejectNeg('${n.id}')" class="px-3 py-1 rounded bg-rose-900 text-rose-100 font-bold">رفض</button>
+                        </div>
+                      ` : ''}
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                  <h2 class="font-bold text-base text-emerald-300">الأصدقاء (${(state.friends || []).length})</h2>
+                  <span class="text-[10px] text-slate-400">كودك: ${escapeHtml(state.club.code)}</span>
+                </div>
+                <form onsubmit="window.pclAddFriend(event)" class="space-y-2">
+                  <div class="flex gap-2">
+                    <input id="friendCodeInput" placeholder="كود الصديق #PCL-XXXX" required class="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs"/>
+                    <input id="friendNameInput" placeholder="الاسم (اختياري)" class="w-28 px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs"/>
+                  </div>
+                  <button type="submit" class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">+ إضافة صديق</button>
+                </form>
+                <div class="space-y-2 max-h-60 overflow-y-auto scrollbar-thin">
+                  ${(state.friends || []).map(f => `
+                    <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs space-y-2">
+                      <div class="flex items-center justify-between">
+                        <div>
+                          <div class="font-bold text-white">${escapeHtml(f.name)}</div>
+                          <div class="text-[10px] text-slate-400">${escapeHtml(f.code)} • قوة ${f.power || 84}</div>
+                        </div>
+                        <button onclick="window.pclRemoveFriend('${escapeHtml(f.code)}')" class="text-rose-400 hover:text-rose-300 text-[10px] font-bold">حذف</button>
+                      </div>
+                      <div class="flex gap-2">
+                        <button onclick="window.pclPlayFriendMatch('${escapeHtml(f.code)}')" class="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold">مباراة ودية</button>
+                        <button onclick="window.pclInviteFriendRoom('${escapeHtml(f.code)}')" class="flex-1 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold">دعوة لبطولة</button>
+                      </div>
+                    </div>
+                  `).join('') || '<div class="text-center text-[11px] text-slate-500 py-4 border border-dashed border-slate-800 rounded-xl">لا يوجد أصدقاء بعد. أضف كود صديقك للعب ضده!</div>'}
+                </div>
+              </div>
+              <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                <h2 class="font-bold text-base">شات الأعضاء</h2>
+                <div class="space-y-2 max-h-60 overflow-y-auto bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs">
+                  ${state.chat.map(m => `<div class="bg-slate-900 border border-slate-800 rounded-lg p-2"><div class="text-[10px] text-slate-400">@${escapeHtml(m.sender)} • ${escapeHtml(m.at)}</div><div>${escapeHtml(m.text)}</div></div>`).join('')}
+                </div>
+                <form onsubmit="window.pclSendChat(event)" class="flex gap-2">
+                  <input id="chatMsgInput" placeholder="اكتب رسالة..." class="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs"/>
+                  <button class="px-4 py-2 rounded-lg bg-sky-600 text-white text-xs font-bold">إرسال</button>
+                </form>
+              </div>
+            </div>
+          ` : ''}
+        </main>
+
+        ${selectedPlayer ? `
+          <div onclick="window.pclClosePlayer()" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div onclick="event.stopPropagation()" class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl animate-fade-in">
+              <div class="flex items-center gap-4">
+                <div class="w-24 h-24 rounded-2xl overflow-hidden border-2 border-amber-400/60 bg-slate-800 shrink-0 shadow-lg">
+                  <img data-player-base="${escapeHtml(selectedPlayer.baseName)}" src="${getPlayerPhotoSrc(selectedPlayer)}" alt="${escapeHtml(selectedPlayer.name)}" onerror="this.src='${selectedPlayer.fallbackPhoto}'" class="w-full h-full object-cover object-top"/>
+                </div>
+                <div>
+                  <h3 class="text-lg font-extrabold">${escapeHtml(selectedPlayer.name)}</h3>
+                  <p class="text-xs text-slate-400">${escapeHtml(selectedPlayer.club)} • ${escapeHtml(selectedPlayer.nat)} • ${selectedPlayer.pos} ${selectedPlayer.ovr}</p>
+                  <p class="text-xs text-amber-300 font-bold mt-1">السعر: ${formatCoins(selectedPlayer.price)}</p>
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-1.5 text-xs">
+                ${(selectedPlayer.playstyles || []).map(ps => `<span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-500/40 font-bold">${escapeHtml(ps)}</span>`).join('')}
+                ${(selectedPlayer.traits || []).map(tr => `<span class="px-2 py-0.5 rounded bg-slate-950 text-slate-300 border border-slate-800">${escapeHtml(tr)}</span>`).join('')}
+              </div>
+              <div class="grid grid-cols-3 gap-2 text-center text-xs">
+                ${[['السرعة',selectedPlayer.stats.pac],['التسديد',selectedPlayer.stats.sho],['التمرير',selectedPlayer.stats.pas],['المراوغة',selectedPlayer.stats.dri],['الدفاع',selectedPlayer.stats.def],['القوة',selectedPlayer.stats.phy]].map(([l,v]) => `
+                  <div class="bg-slate-950 border border-slate-800 rounded-xl p-2"><div class="text-slate-400">${l}</div><div class="font-bold text-amber-300 text-sm">${v}</div></div>
+                `).join('')}
+              </div>
+              <button onclick="window.pclClosePlayer()" class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold transition">إغلاق</button>
+            </div>
+          </div>
+        ` : ''}
+
+        ${state.negotiateModal ? `
+          <div onclick="window.pclCloseNeg()" class="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+            <div onclick="event.stopPropagation()" class="bg-slate-900 border border-slate-700 rounded-2xl max-w-sm w-full p-5 space-y-3 text-xs">
+              <h3 class="text-base font-extrabold">إرسال عرض تفاوض</h3>
+              <div class="text-slate-300">${escapeHtml(state.negotiateModal.name)}</div>
+              <input id="negAmountInput" type="number" value="${state.negotiateModal.suggested}" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"/>
+              <div class="flex gap-2">
+                <button onclick="window.pclSubmitNeg()" class="flex-1 py-2 rounded-lg bg-sky-600 text-white font-bold">إرسال العرض</button>
+                <button onclick="window.pclCloseNeg()" class="px-4 py-2 rounded-lg bg-slate-800 font-bold">إلغاء</button>
+              </div>
+            </div>
+          </div>
+        ` : ''}
+
+        ${state.createRoomModal ? `
+          <div onclick="window.pclCloseCreateRoom()" class="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+            <div onclick="event.stopPropagation()" class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-3 text-xs">
+              <h3 class="text-base font-extrabold text-amber-300">إنشاء غرفة بطولة</h3>
+              <input id="roomNameInput" value="${escapeHtml(state.createRoomModal.name)}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700"/>
+              <select id="roomTournamentSelect" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700">
+                ${state.tournaments.map(t => `<option value="${t.id}" ${t.id===state.createRoomModal.tournamentId?'selected':''}>${escapeHtml(t.name)} (${formatCoins(t.prize)})</option>`).join('')}
+              </select>
+              <div class="grid grid-cols-2 gap-2">
+                <select id="roomModeSelect" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700">
+                  <option value="KNOCKOUT">خروج مغلوب</option>
+                  <option value="LEAGUE">دوري نقاط</option>
+                </select>
+                <select id="roomMaxPlayersSelect" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700">
+                  <option value="2">2 أندية</option>
+                  <option value="4" selected>4 أندية</option>
+                  <option value="6">6 أندية</option>
+                  <option value="8">8 أندية</option>
+                  <option value="10">10 أندية</option>
+                  <option value="12">12 نادياً</option>
+                  <option value="14">14 نادياً</option>
+                  <option value="16">16 نادياً</option>
+                </select>
+              </div>
+              <div class="flex gap-2 pt-2">
+                <button onclick="window.pclSubmitCreateRoom()" class="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 font-extrabold">إنشاء</button>
+                <button onclick="window.pclCloseCreateRoom()" class="px-4 py-2.5 rounded-xl bg-slate-800 font-bold">إلغاء</button>
+              </div>
+            </div>
+          </div>
+        ` : ''}
+
+        ${state.profileModalOpen ? `
+          <div onclick="window.pclCloseProfile()" class="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+            <div onclick="event.stopPropagation()" class="bg-slate-900 border border-slate-700 rounded-2xl max-w-sm w-full p-5 space-y-3 text-xs">
+              <h3 class="text-base font-extrabold text-amber-300">بيانات النادي</h3>
+              <input id="profUserInput" value="${escapeHtml(state.club.username)}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700"/>
+              <input id="profClubInput" value="${escapeHtml(state.club.name)}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700"/>
+              <div class="flex gap-2 pt-2">
+                <button onclick="window.pclSaveProfile()" class="flex-1 py-2.5 rounded-xl bg-emerald-600 text-white font-bold">حفظ</button>
+                <button onclick="window.pclCloseProfile()" class="px-4 py-2.5 rounded-xl bg-slate-800 font-bold">إلغاء</button>
+              </div>
+            </div>
+          </div>
+        ` : ''}
+
+        ${state.toast ? `
+          <div class="fixed bottom-4 left-4 z-50 px-4 py-2.5 rounded-xl bg-slate-800 border border-amber-400/50 text-xs font-bold text-amber-200 shadow-xl animate-fade-in">
+            ${escapeHtml(state.toast)}
+          </div>
+        ` : ''}
+      `;
+
+      if (state.activeTab === 'catalog') triggerVisiblePhotoFetches(pageItems);
+      if (state.activeTab === 'packs' && state.lastPackPull) triggerVisiblePhotoFetches([state.lastPackPull]);
+      if (state.activeTab === 'coaches') triggerVisibleCoachPhotoFetches(filteredCoaches);
+    }
+
+    window.pclSendChat = async e => {
+      e.preventDefault();
+      const inp = document.getElementById('chatMsgInput');
+      const text = (inp?.value || '').trim();
+      if (!text) return;
+      const msg = { sender: state.club.username, text, at: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }), ts: Date.now() };
+      state.chat.push(msg);
+      saveState();
+      const fb = window.__PCL_FB;
+      if (fb && fb.getDb() && fb.getUser()) {
+        try {
+          await fb.addDoc(fb.collection(fb.getDb(), 'artifacts', fb.appId, 'public', 'data', 'chat'), msg);
+        } catch (err) {
+          console.warn('Chat sync error:', err);
+        }
+      }
+      render();
+    };
+
+    window.pclTab = tab => { state.activeTab = tab; render(); };
+    window.pclSearch = val => { state.search = val; state.page = 1; render(); };
+    window.pclPos = val => { state.posFilter = val; state.page = 1; render(); };
+    window.pclEdition = val => { state.editionFilter = val; state.page = 1; render(); };
+    window.pclPlaystyle = val => { state.playstyleFilter = val; state.page = 1; render(); };
+    window.pclCoachSearch = val => { state.coachSearch = val; render(); };
+    window.pclPage = p => { state.page = Math.max(1, p); render(); };
+    window.pclNegFilter = f => { state.negFilter = f; render(); };
+    window.pclClearLogs = () => { state.repairLogs = []; render(); };
+    window.pclAutoRepair = autoRepair;
+
+    window.pclOpenPlayer = id => { state.selectedPlayerId = id; render(); };
+    window.pclClosePlayer = () => { state.selectedPlayerId = null; render(); };
+
+    window.pclSignCoach = id => {
+      const coach = COACHES.find(c => c.id === id);
+      if (!coach) return;
+      const ownedCoachIds = state.club.ownedCoachIds || [];
+      if (ownedCoachIds.includes(id)) {
+        state.selectedCoachId = id;
+        saveState();
+        render();
+        return showToast(`تم تفعيل المدرب ${coach.name}`);
+      }
+      if (state.club.budget < coach.price) return showToast('الميزانية لا تكفي للتعاقد مع هذا المدرب');
+      state.club.budget -= coach.price;
+      state.club.ownedCoachIds = [...ownedCoachIds, id];
+      state.coachOwnership[id] = { ownerCode: state.club.code, ownerName: state.club.name };
+      state.selectedCoachId = id;
+      saveState();
+      render();
+      showToast(`تم التعاقد مع المدرب ${coach.name} وتفعيله!`);
+    };
+
+    window.pclOpenCreateRoom = tournamentId => {
+      const t = state.tournaments.find(x => x.id === tournamentId) || state.tournaments[0];
+      state.createRoomModal = {
+        name: `بطولة ${state.club.name}`,
+        tournamentId: t.id,
+      };
+      render();
+    };
+
+    window.pclOpenPack = packType => {
+      const prices = { SILVER: 1500000, GOLD: 6000000, ICON: 18000000 };
+      const price = prices[packType] || 1500000;
+      if (state.club.budget < price) return showToast('الميزانية لا تكفي لفتح هذا البكج');
+      let pool = state.players.filter(p => !state.club.ownedIds.includes(p.id));
+      if (packType === 'SILVER') pool = pool.filter(p => p.ovr >= 78 && p.ovr <= 85);
+      else if (packType === 'GOLD') pool = pool.filter(p => p.ovr >= 85 && p.ovr <= 89);
+      else if (packType === 'ICON') pool = pool.filter(p => p.ovr >= 90 && ['ICON', 'HERO', 'TOTS'].includes(p.edition));
+      if (!pool.length && packType === 'ICON') pool = state.players.filter(p => !state.club.ownedIds.includes(p.id) && p.ovr >= 90);
+      if (!pool.length) pool = state.players.filter(p => !state.club.ownedIds.includes(p.id));
+      if (!pool.length) return showToast('أنت تمتلك كل اللاعبين بالفعل!');
+      const pulled = pool[Math.floor(Math.random() * pool.length)];
+      state.club.budget -= price;
+      state.club.ownedIds.push(pulled.id);
+      state.playerOwnership[pulled.id] = { ownerCode: state.club.code, ownerName: state.club.name };
+      state.lastPackPull = pulled;
+      saveState();
+      render();
+      showToast(`مبروك! حصلت على ${pulled.name} (OVR ${pulled.ovr})`);
+    };
+
+    window.pclReleaseCoach = id => {
+      const coach = COACHES.find(c => c.id === id);
+      if (!coach) return;
+      state.club.ownedCoachIds = state.club.ownedCoachIds.filter(x => x !== id);
+      delete state.coachOwnership[id];
+      state.club.budget += Math.round(coach.price * 0.7);
+      if (state.selectedCoachId === id) state.selectedCoachId = state.club.ownedCoachIds[0] || null;
+      saveState();
+      showToast(`تم فسخ عقد ${coach.name}`);
+    };
+
+    window.pclSetCoachFormation = (coachId, formation) => {
+      if (!state.club.ownedCoachIds.includes(coachId)) return;
+      state.coachFormations[coachId] = formation;
+      saveState();
+      render();
+    };
+
+    window.pclBuy = id => {
+      const p = state.players.find(x => x.id === id);
+      if (!p || state.club.ownedIds.includes(id)) return;
+      if (state.club.budget < p.price) return showToast('الميزانية لا تكفي');
+      state.club.budget -= p.price;
+      state.club.ownedIds.push(id);
+      state.playerOwnership[id] = { ownerCode: state.club.code, ownerName: state.club.name };
+      saveState();
+      showToast(`تم شراء ${p.name}`);
+    };
+
+    window.pclSell = id => {
+      const p = state.players.find(x => x.id === id);
+      if (!p) return;
+      state.club.budget += Math.round(p.price * 0.85);
+      state.club.ownedIds = state.club.ownedIds.filter(x => x !== id);
+      delete state.playerOwnership[id];
+      saveState();
+      showToast(`تم بيع ${p.name}`);
+    };
+
+    window.pclOpenNeg = (kind, targetId) => {
+      const item = kind === 'COACH' ? COACHES.find(c => c.id === targetId) : state.players.find(p => p.id === targetId);
+      if (!item) return;
+      state.negotiateModal = { kind, targetId, name: item.name, suggested: Math.round(item.price * 1.2) };
+      render();
+    };
+    window.pclCloseNeg = () => { state.negotiateModal = null; render(); };
+
+    window.pclSubmitNeg = () => {
+      const m = state.negotiateModal;
+      if (!m) return;
+      const amt = Number(document.getElementById('negAmountInput')?.value || m.suggested);
+      if (!Number.isFinite(amt) || amt <= 0) return;
+      const owner = m.kind === 'COACH' ? state.coachOwnership[m.targetId] : state.playerOwnership[m.targetId];
+      if (!owner) return;
+      state.negotiations.unshift({
+        id: `neg_${Date.now()}`, kind: m.kind, targetId: m.targetId, targetName: m.name,
+        direction: 'OUTGOING', fromClub: state.club.name, fromCode: state.club.code,
+        toClub: owner.ownerName, toCode: owner.ownerCode, amount: amt, status: 'PENDING',
+      });
+      state.negotiateModal = null;
+      saveState();
+      showToast('تم إرسال عرض التفاوض');
+    };
+
+    window.pclAcceptNeg = id => {
+      const neg = state.negotiations.find(n => n.id === id);
+      if (!neg) return;
+      neg.status = 'ACCEPTED';
+      state.club.budget += neg.amount;
+      state.club.ownedIds = state.club.ownedIds.filter(x => x !== neg.targetId);
+      state.playerOwnership[neg.targetId] = { ownerCode: neg.fromCode, ownerName: neg.fromClub };
+      saveState();
+      showToast('تم قبول الصفقة');
+    };
+
+    window.pclRejectNeg = id => {
+      const neg = state.negotiations.find(n => n.id === id);
+      if (!neg) return;
+      neg.status = 'REJECTED';
+      saveState();
+      showToast('تم رفض العرض');
+    };
+
+    window.pclClaimAward = id => {
+      const a = state.awards.find(x => x.id === id);
+      if (!a || a.claimed) return;
+      if (!a.unlocked) return showToast('يجب إنهاء بطولة/موسم أولاً لفتح الجوائز');
+      if (a.winnerCode !== state.club.code) return showToast(`هذه الجائزة فاز بها ${a.winnerName || 'نادي آخر'}`);
+      a.claimed = true;
+      state.club.budget += a.prize;
+      saveState();
+      showToast(`استلمت ${a.name} (+${formatCoins(a.prize)})`);
+    };
+
+    window.pclSimMatch = () => {
+      const coach = COACHES.find(c => c.id === state.selectedCoachId) || COACHES[0];
+      const rival = RIVAL_CLUBS[Math.floor(Math.random() * RIVAL_CLUBS.length)].name;
+      const bonus = (coach.atkBonus + coach.midBonus + coach.defBonus) / 18;
+      const goalsA = Math.min(5, Math.floor(Math.random() * 3 + bonus));
+      const goalsB = Math.floor(Math.random() * 3);
+      state.matches.unshift({
+        rival, goalsA, goalsB,
+        coachDecisions: [`${coach.name} بخطة ${state.coachFormations[coach.id] || coach.formation}`, 'إدارة تكتيكية متوازنة'],
+        at: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
+      });
+      state.matches = state.matches.slice(0, 20);
+      saveState();
+      showToast(`انتهت المباراة ${goalsA} - ${goalsB} ضد ${rival}`);
+    };
+
+    window.pclAddFriend = e => {
+      e.preventDefault();
+      const rawCode = (document.getElementById('friendCodeInput')?.value || '').trim().toUpperCase();
+      const nameInp = (document.getElementById('friendNameInput')?.value || '').trim();
+      if (!rawCode) return;
+      const code = rawCode.startsWith('#') ? rawCode : `#${rawCode}`;
+      if (code === state.club.code) return showToast('لا يمكنك إضافة كود ناديك!');
+      if (!Array.isArray(state.friends)) state.friends = [];
+      if (state.friends.some(f => f.code === code)) return showToast('هذا الصديق مضاف بالفعل');
+      const friendName = nameInp || `نادي ${code.replace('#PCL-', '')}`;
+      const power = 80 + Math.floor(Math.random() * 11);
+      state.friends.unshift({ code, name: friendName, power, addedAt: Date.now() });
+      saveState();
+      render();
+      showToast(`تمت إضافة ${friendName} إلى قائمة الأصدقاء`);
+    };
+
+    window.pclRemoveFriend = code => {
+      state.friends = (state.friends || []).filter(f => f.code !== code);
+      saveState();
+      render();
+      showToast('تم حذف الصديق من القائمة');
+    };
+
+    window.pclPlayFriendMatch = code => {
+      const friend = (state.friends || []).find(f => f.code === code);
+      if (!friend) return;
+      const coach = COACHES.find(c => c.id === state.selectedCoachId) || COACHES[0];
+      const bonus = (coach.atkBonus + coach.midBonus + coach.defBonus) / 18;
+      const goalsA = Math.min(6, Math.floor(Math.random() * 3 + bonus));
+      const goalsB = Math.floor(Math.random() * 3 + ((friend.power || 84) - 80) / 10);
+      state.matches.unshift({
+        rival: `${friend.name} (ودي)`,
+        goalsA,
+        goalsB,
+        coachDecisions: [`مباراة ودية ضد ${friend.code}`, `${coach.name} بخطة ${state.coachFormations[coach.id] || coach.formation}`],
+        at: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
+      });
+      state.matches = state.matches.slice(0, 20);
+      saveState();
+      showToast(`مباراة ودية: ${goalsA} - ${goalsB} ضد ${friend.name}`);
+    };
+
+    window.pclInviteFriendRoom = async code => {
+      const friend = (state.friends || []).find(f => f.code === code);
+      if (!friend) return;
+      const t = state.tournaments[0];
+      const room = {
+        id: `room_${Date.now()}`,
+        name: `تحدي ودي: ${state.club.name} × ${friend.name}`,
+        tournamentId: t.id,
+        tournamentName: t.name,
+        prize: t.prize,
+        mode: 'KNOCKOUT',
+        maxPlayers: 2,
+        status: 'WAITING',
+        hostCode: state.club.code,
+        players: [
+          { code: state.club.code, name: state.club.name, power: getMyTeamPower() },
+          { code: friend.code, name: friend.name, power: friend.power || 84 },
+        ],
+        matches: [],
+        championCode: null,
+        championName: null,
+        claimedBy: [],
+        createdAt: Date.now(),
+      };
+      state.activeTab = 'tournaments';
+      state.activeRoomId = room.id;
+      await persistRoom(room);
+      showToast(`تم إنشاء غرفة بطولة مع ${friend.name}`);
+    };
+    window.pclCloseCreateRoom = () => { state.createRoomModal = null; render(); };
+
+    window.pclSubmitCreateRoom = async () => {
+      const name = (document.getElementById('roomNameInput')?.value || '').trim() || 'غرفة بطولة';
+      const tournamentId = document.getElementById('roomTournamentSelect')?.value || 't_club_wc';
+      const mode = document.getElementById('roomModeSelect')?.value || 'KNOCKOUT';
+      const maxPlayers = Number(document.getElementById('roomMaxPlayersSelect')?.value || 4);
+      const t = state.tournaments.find(x => x.id === tournamentId) || state.tournaments[0];
+      const room = {
+        id: `room_${Date.now()}`, name, tournamentId: t.id, tournamentName: t.name, prize: t.prize,
+        mode, maxPlayers, status: 'WAITING', hostCode: state.club.code,
+        players: [{ code: state.club.code, name: state.club.name, power: getMyTeamPower() }],
+        matches: [], championCode: null, championName: null, claimedBy: [], createdAt: Date.now(),
+      };
+      state.createRoomModal = null;
+      state.activeRoomId = room.id;
+      await persistRoom(room);
+      showToast('تم إنشاء الغرفة');
+    };
+
+    window.pclAddBotToRoom = async roomId => {
+      const room = state.onlineRooms.find(r => r.id === roomId);
+      if (!room || room.players.length >= room.maxPlayers) return;
+      const used = new Set(room.players.map(p => p.code));
+      const bot = RIVAL_CLUBS.find(b => !used.has(b.code)) || { code: `BOT-${Date.now()}`, name: 'نادي منافس', power: 84 };
+      room.players.push({ code: bot.code, name: bot.name, power: bot.power });
+      await persistRoom(room);
+      showToast(`أُضيف ${bot.name}`);
+    };
+
+    window.pclJoinRoom = async roomId => {
+      const room = state.onlineRooms.find(r => r.id === roomId);
+      if (!room || room.players.length >= room.maxPlayers) return;
+      room.players.push({ code: state.club.code, name: state.club.name, power: getMyTeamPower() });
+      state.activeRoomId = roomId;
+      await persistRoom(room);
+    };
+
+    window.pclOpenRoom = roomId => { state.activeRoomId = roomId; render(); };
+    window.pclLeaveRoomView = () => { state.activeRoomId = null; render(); };
+
+    window.pclStartRoom = async roomId => {
+      const room = state.onlineRooms.find(r => r.id === roomId);
+      if (!room || room.players.length < 2) return;
+      const matches = [];
+      if (room.mode === 'LEAGUE') {
+        let idx = 1;
+        for (let i = 0; i < room.players.length; i++) {
+          for (let j = i + 1; j < room.players.length; j++) {
+            matches.push({ id: `m_${idx++}`, round: 1, homeCode: room.players[i].code, homeName: room.players[i].name, awayCode: room.players[j].code, awayName: room.players[j].name, homeGoals: null, awayGoals: null, status: 'PENDING' });
+          }
+        }
+      } else {
+        for (let i = 0; i < room.players.length; i += 2) {
+          if (!room.players[i + 1]) continue;
+          matches.push({ id: `m_r1_${i}`, round: 1, homeCode: room.players[i].code, homeName: room.players[i].name, awayCode: room.players[i + 1].code, awayName: room.players[i + 1].name, homeGoals: null, awayGoals: null, status: 'PENDING' });
+        }
+      }
+      room.status = 'ACTIVE';
+      room.matches = matches;
+      await persistRoom(room);
+    };
+
+    window.pclPlayRoomMatch = async (roomId, matchId) => {
+      const room = state.onlineRooms.find(r => r.id === roomId);
+      const m = room?.matches?.find(x => x.id === matchId);
+      if (!m || m.status === 'DONE') return;
+      const hp = (room.players.find(p => p.code === m.homeCode)?.power || 80) / 35;
+      const ap = (room.players.find(p => p.code === m.awayCode)?.power || 80) / 35;
+      let homeGoals = Math.max(0, Math.min(6, Math.floor(Math.random() * 2.8 + hp - 1.1)));
+      let awayGoals = Math.max(0, Math.min(6, Math.floor(Math.random() * 2.8 + ap - 1.1)));
+      if (room.mode === 'KNOCKOUT' && homeGoals === awayGoals) homeGoals += 1;
+      m.homeGoals = homeGoals; m.awayGoals = awayGoals; m.status = 'DONE';
+
+      if (room.mode === 'LEAGUE' && room.matches.every(x => x.status === 'DONE')) {
+        const table = computeStandings(room);
+        if (table[0]) {
+          room.status = 'FINISHED';
+          room.championCode = table[0].code;
+          room.championName = table[0].name;
+          simulateSeasonAwards(room);
+          showToast('انتهى الموسم! تم توزيع الجوائز الفردية بالمحاكاة العادلة');
+        }
+      } else if (room.mode === 'KNOCKOUT') {
+        const round = m.round || 1;
+        const roundMatches = room.matches.filter(x => (x.round || 1) === round);
+        if (roundMatches.every(x => x.status === 'DONE')) {
+          const winners = roundMatches.map(x => x.homeGoals > x.awayGoals ? { code: x.homeCode, name: x.homeName } : { code: x.awayCode, name: x.awayName });
+          if (winners.length === 1) {
+            room.status = 'FINISHED';
+            room.championCode = winners[0].code;
+            room.championName = winners[0].name;
+            simulateSeasonAwards(room);
+            showToast('انتهت البطولة! تم توزيع الجوائز الفردية بالمحاكاة العادلة');
+          } else {
+            for (let i = 0; i < winners.length; i += 2) {
+              if (!winners[i + 1]) continue;
+              room.matches.push({ id: `m_r${round+1}_${i}`, round: round + 1, homeCode: winners[i].code, homeName: winners[i].name, awayCode: winners[i + 1].code, awayName: winners[i + 1].name, homeGoals: null, awayGoals: null, status: 'PENDING' });
+            }
+          }
+        }
+      }
+      await persistRoom(room);
+    };
+
+    window.pclClaimRoomPrize = async roomId => {
+      const room = state.onlineRooms.find(r => r.id === roomId);
+      if (!room || room.championCode !== state.club.code || (room.claimedBy || []).includes(state.club.code)) return;
+      room.claimedBy.push(state.club.code);
+      state.club.budget += room.prize;
+      const t = state.tournaments.find(x => x.id === room.tournamentId);
+      if (t) t.wins += 1;
+      saveState();
+      await persistRoom(room);
+      showToast(`مبروك التتويج! +${formatCoins(room.prize)}`);
+    };
+
+    window.pclOpenProfile = () => { state.profileModalOpen = true; render(); };
+    window.pclCloseProfile = () => { state.profileModalOpen = false; render(); };
+    window.pclSaveProfile = () => {
+      const u = (document.getElementById('profUserInput')?.value || '').trim();
+      const c = (document.getElementById('profClubInput')?.value || '').trim();
+      if (u) state.club.username = u;
+      if (c) state.club.name = c;
+      state.profileModalOpen = false;
+      saveState();
+      showToast('تم حفظ بيانات النادي');
+    };
+
+    window.pclExportJson = () => {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'procards_league_v5_backup.json';
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('تم تصدير النسخة الاحتياطية');
+    };
+
+    window.pclReset = () => {
+      localStorage.removeItem(STORAGE_KEY);
+      state = structuredClone(INITIAL_STATE);
+      render();
+      showToast('تمت إعادة الضبط');
+    };
+
+    window.pclCreateClubLogin = e => {
+      e.preventDefault();
+      const username = (document.getElementById('loginUsername')?.value || '').trim();
+      const clubName = (document.getElementById('loginClubName')?.value || '').trim();
+      if (!username || !clubName) return showToast('يرجى كتابة اسم المستخدم واسم النادي');
+
+      if (state.club?.username && state.club.username.toLowerCase() === username.toLowerCase()) {
+        state.club.name = clubName;
+        state.isLoggedIn = true;
+        saveState();
+        render();
+        return showToast(`مرحباً بعودتك يا ${username}! تم استرجاع ناديك ${clubName}`);
+      }
+
+      const lowerUser = username.toLowerCase();
+      const lowerClub = clubName.toLowerCase();
+      const takenClubNames = new Set();
+      const takenUsernames = new Set();
+
+      (state.onlineRooms || []).forEach(r => {
+        (r.players || []).forEach(p => {
+          if (p.code !== state.club?.code && p.name) takenClubNames.add(p.name.toLowerCase());
+        });
+      });
+      (state.friends || []).forEach(f => {
+        if (f.name) takenClubNames.add(f.name.toLowerCase());
+      });
+      (state.chat || []).forEach(m => {
+        if (m.sender && m.sender !== 'النظام' && m.sender !== state.club?.username) {
+          takenUsernames.add(m.sender.toLowerCase());
+        }
+      });
+
+      if (takenUsernames.has(lowerUser)) {
+        return showToast('اسم المستخدم مستخدم من لاعب آخر، اختر اسماً مختلفاً');
+      }
+      if (takenClubNames.has(lowerClub)) {
+        return showToast('اسم النادي مستخدم من لاعب آخر، اختر اسماً مختلفاً');
+      }
+
+      state = structuredClone(INITIAL_STATE);
+      state.isLoggedIn = true;
+      state.club.username = username;
+      state.club.name = clubName;
+      state.club.code = generateClubCode();
+      state.club.budget = 500000000;
+      state.club.ownedIds = [];
+      state.club.ownedCoachIds = [];
+      state.selectedCoachId = null;
+      saveState();
+      render();
+      showToast(`أهلاً بك يا ${username}! تم إنشاء ${clubName} برصيد 500 مليون`);
+    };
+
+    window.pclResumeClub = () => {
+      if (!state.club?.name || !state.club?.username) return;
+      state.isLoggedIn = true;
+      saveState();
+      render();
+      showToast(`مرحباً بعودتك إلى ${state.club.name}!`);
+    };
+
+    window.pclLogout = () => {
+      state.isLoggedIn = false;
+      saveState();
+      render();
+    };
+
+    async function initOnlineSync() {
+      const fb = window.__PCL_FB;
+      if (!fb || !fb.getDb()) return;
+      const user = await fb.ensureAuth();
+      if (!user) return;
+      state.onlineReady = true;
+      const db = fb.getDb();
+      if (state.onlineRoomsUnsub) state.onlineRoomsUnsub();
+      state.onlineRoomsUnsub = fb.onSnapshot(fb.collection(db, 'artifacts', fb.appId, 'public', 'data', 'rooms'), snap => {
+        const list = [];
+        snap.forEach(d => list.push(d.data()));
+        list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        state.onlineRooms = list;
+        render();
+      });
+      if (state.onlineChatUnsub) state.onlineChatUnsub();
+      state.onlineChatUnsub = fb.onSnapshot(fb.collection(db, 'artifacts', fb.appId, 'public', 'data', 'chat'), snap => {
+        const msgs = [];
+        snap.forEach(d => msgs.push(d.data()));
+        if (msgs.length) {
+          msgs.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+          state.chat = msgs.slice(-50);
+          render();
+        }
+      });
+    }
+
+    window.addEventListener('pcl-firebase-ready', initOnlineSync);
+    if (window.__PCL_FB) initOnlineSync();
+
+    render();
+  </script>
+</body>
+</html>
